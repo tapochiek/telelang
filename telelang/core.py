@@ -219,6 +219,8 @@ def _error(exc):
     kind, message = "RuntimeError", "Ошибка выполнения"
     if isinstance(exc, _CoreUserError):
         kind, message = "UserError", _redact(str(exc)[:1024])
+    elif isinstance(exc, _CoreJsonError):
+        kind, message = "JsonError", "Некорректный JSON или превышен лимит"
     elif isinstance(exc, ZeroDivisionError):
         kind, message = "DivisionByZeroError", "Деление на ноль"
     elif isinstance(exc, _sqlite.Error):
@@ -236,3 +238,80 @@ def _error(exc):
     elif isinstance(exc, (ValueError, OverflowError)):
         kind, message = "ValueError", "Недопустимое значение"
     return dict(type=kind, message=message, line=line, file=file)
+
+
+import json as _json
+
+
+class _CoreJsonError(ValueError):
+    pass
+
+
+def _json_size(text):
+    if len(text) > _MAX_TEXT or len(text.encode("utf-8")) > _MAX_TEXT:
+        raise ValueError
+
+
+def _json_check(data, depth=0):
+    if isinstance(data, (dict,list)):
+        if depth >= 64 or len(data) > _MAX_ITEMS:
+            raise ValueError
+        if isinstance(data,dict):
+            for key in data:
+                _json_size(key)
+        for child in data.values() if isinstance(data,dict) else data:
+            _json_check(child,depth+1)
+    elif isinstance(data,str):
+        _json_size(data)
+    elif isinstance(data,float) and not _math.isfinite(data):
+        raise ValueError
+
+
+def _json_parse(text, default=_missing):
+    try:
+        if not isinstance(text,str):
+            raise TypeError
+        _json_size(text)
+        data = _json.loads(text)
+        _json_check(data)
+        return data
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        if default is not _missing:
+            return default
+        raise _CoreJsonError("Некорректный JSON или превышен лимит") from None
+
+
+def _json_valid(text):
+    try:
+        _json_parse(text)
+        return True
+    except _CoreJsonError:
+        return False
+
+
+def _json_dump(value, pretty=False):
+    try:
+        if type(pretty) is not bool:
+            raise TypeError
+        encoder = _json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2 if pretty else None,
+                                    separators=None if pretty else (",", ":"))
+        size = 0
+        chunks = []
+        for chunk in encoder.iterencode(value):
+            size += len(chunk.encode("utf-8"))
+            if size > _MAX_TEXT:
+                raise ValueError
+            chunks.append(chunk)
+        _json_check(value)
+        return "".join(chunks)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        raise _CoreJsonError("Невозможно сериализовать JSON") from None
+
+
+_SPACES = {
+    "json": {"parse": (1,2,_json_parse), "stringify": (1,2,_json_dump), "is_valid": (1,1,_json_valid)}
+}
+
+
+def _standard(space, name, *args):
+    return _SPACES[space][name][2](*args)

@@ -181,6 +181,14 @@ class SemanticAnalyzer:
                     reject("Закрытые свойства недоступны.")
                 if isinstance(node.target, Identifier) and node.target.name in fields and node.member not in fields[node.target.name]:
                     reject("Неизвестное поле контекста.")
+            if isinstance(node, MethodExpr) and isinstance(node.target, Identifier) and node.target.name in core._SPACES:
+                methods = core._SPACES[node.target.name]
+                if node.name not in methods:
+                    reject("Неизвестная стандартная функция.")
+                low, high, _ = methods[node.name]
+                if not low <= len(node.args) <= high:
+                    reject("Неверное число аргументов стандартной функции.")
+                continue
             if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS and node.name not in core._DICT_METHODS:
                 reject(f"Неизвестный метод {node.name}.")
             if isinstance(node, Identifier) and node.name.startswith("__"):

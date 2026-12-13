@@ -429,7 +429,7 @@ class Parser:
                 self._expect(TokenType.EQUALS, "Ожидался '='.")
                 h_val_tok = self._expect(TokenType.STRING, "Ожидалось значение заголовка в кавычках.")
                 headers[h_name_tok.value] = h_val_tok.value
-            elif self._current().type == TokenType.IDENTIFIER:
+            elif self._current().type in (TokenType.IDENTIFIER,TokenType.URL):
                 prop = self._current().value
                 self.pos += 1
                 self._expect(TokenType.EQUALS, "Ожидался '='.")

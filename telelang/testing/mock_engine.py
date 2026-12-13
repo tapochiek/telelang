@@ -381,6 +381,8 @@ class MockRunner:
                 key = slice(key, ev(expr.end) if expr.end else None)
             return core._index(ev(expr.target), key)
         if isinstance(expr, MethodExpr):
+            if isinstance(expr.target, Identifier) and expr.target.name in core._SPACES:
+                return core._standard(expr.target.name,expr.name,*map(ev,expr.args))
             return core._method(ev(expr.target), expr.name, *map(ev, expr.args))
         if isinstance(expr, UnaryExpr):
             if expr.op == "not":

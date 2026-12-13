@@ -270,3 +270,27 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(trace["variables"][0]["type"],"integer")
             self.assertEqual(trace["errors"][0]["line"],2)
             self.assertGreater(trace["steps"],2)
+
+    def test_json_roundtrip(self):
+        self.compare("""
+        let data = json.parse(message.text)
+        send data.x[0] send json.stringify(data)
+        if json.is_valid(json.stringify(data,true)) { send "ok" }
+        """, ["Ж",'{"x":["Ж",null,true]}',"ok"],text='{"x":["Ж",null,true]}')
+
+    def test_json_limits(self):
+        from telelang import core
+        for s in ("", "NaN", "1e900", "{" , "["*65 + "]"*65, "a"*1048577):
+            self.assertFalse(core._json_valid(s))
+        self.compare("""
+        try { json.parse("bad") } catch e { send e.type }
+        send json.parse("invalid",{n:0}).n
+        let a=[] a.append(a)
+        try { json.stringify(a) } catch e { send e.type }
+        """, ["JsonError","0","JsonError"])
+
+    def test_webapp_json(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"main.tl"
+            path.write_text('bot "X" on webapp_data { send json.parse(webapp_data).action }')
+            self.assertEqual(MockRunner(path).handle_webapp_data('{"action":"buy"}'),["buy"])
