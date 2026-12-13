@@ -90,3 +90,5 @@ footer {padding:18px}
   #reload {font-size:12px;padding:8px}
   footer {flex-wrap:wrap}
 }
+
+#trace { max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 monospace; }

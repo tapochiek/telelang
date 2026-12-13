@@ -7,6 +7,7 @@ from telelang import core
 from typing import Any, Optional
 from telelang.errors import TeleLangSemanticError
 from telelang.parser.ast_nodes import (
+    TryStmt, ThrowStmt,
     LoopControl,
     LoopStmt,
     walk, FunctionCallExpr, MethodExpr, Identifier, VariableAssignStmt, IndexExpr,
@@ -341,6 +342,11 @@ class SemanticAnalyzer:
                     hint="Платежи поддерживаются только в режиме 'bot' через Telegram Bot API.",
                 )
 
+        elif isinstance(stmt, TryStmt):
+            self._check_block(stmt.body)
+            self._check_block(stmt.handler)
+            if stmt.cleanup:
+                self._check_block(stmt.cleanup)
         elif isinstance(stmt, LoopStmt):
             if len(set(stmt.names)) != len(stmt.names):
                 raise TeleLangSemanticError("Имена в for должны отличаться.", stmt.span, self.source)

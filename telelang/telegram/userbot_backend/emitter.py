@@ -3,8 +3,9 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, signature, defaults
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, mark_location, signature, defaults
 from telelang.parser.ast_nodes import (
+    LogStmt,
     BinaryExpr,
     Block,
     BooleanLiteral,
@@ -177,6 +178,7 @@ class TelethonEmitter:
         pad = " " * indent
 
         for stmt in block.statements:
+            offset = len(lines)
             common = emit_statement(stmt, self, pad)
             if common is not None:
                 lines.extend(common)
@@ -210,6 +212,8 @@ class TelethonEmitter:
                     ])
                 else:
                     lines.append(f"{pad}await _event.message.pin(notify=False)")
+            elif isinstance(stmt, LogStmt):
+                lines.append(f"{pad}logger.info({self._emit_expression(stmt.message)})")
             elif isinstance(stmt, SendStmt):
                 msg_code = emit_send_text(stmt.message, self._emit_expression)
                 lines.append(f"{pad}await _event.respond({msg_code})")
@@ -225,6 +229,8 @@ class TelethonEmitter:
             elif isinstance(stmt, ExprStmt):
                 expr_code = self._emit_expression(stmt.expr)
                 lines.append(f"{pad}{expr_code}")
+
+            mark_location(lines, offset, stmt, pad)
 
         return lines
 

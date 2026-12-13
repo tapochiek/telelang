@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    HookDecl, CallApiExpr,
+    TryStmt, ThrowStmt,
     ReturnStmt, NullLiteral,
     LoopControl,
     LoopStmt,
@@ -51,6 +53,29 @@ class _Flow(BaseException):
     """Служебный переход через вложенные блоки, неподвластный catch."""
 
 
+def _event(method):
+    def dispatch(self, *args, **kwargs):
+        start = time.perf_counter()
+        self.steps = self.depth = 0
+        self.cancelled.clear()
+        self.locals, self.returns, self.errors = {}, [], []
+        self.trace = {}
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as exc:
+            info = core._error(exc)
+            self.errors.append(info)
+            for decl in self.program.declarations:
+                if isinstance(decl, HookDecl) and decl.hook_type == "on_error" and not isinstance(exc, InterruptedError):
+                    self._invoke(decl.body, args[0] if args and isinstance(args[0], str) else "", self.responses, {"error":info})
+                    return self.responses
+            raise
+        finally:
+            self.trace = dict(steps=self.steps, ms=round((time.perf_counter()-start)*1000, 3),
+                              errors=self.errors, returns=self.returns, variables=self.locals)
+    return dispatch
+
+
 class MockRunner:
     """Локальный эмулятор Telegram-бота для интерактивного тестирования в терминале."""
 
@@ -61,6 +86,7 @@ class MockRunner:
         self.limit = int(os.environ.get("TELE_TEST_LIMIT", "50000")) if limit is None else limit
         self.cancelled = Event()
         self.steps = 0
+        self.apis = {}
         self.output = output
         self.buttons = []
         self.user_name = "Тестер"
@@ -95,6 +121,13 @@ class MockRunner:
                 print("\n[Testing done]")
                 break
 
+            try:
+                self._interactive_event(user_input)
+            except Exception as exc:
+                info = core._error(exc)
+                self.output(f"{info['file']}:{info['line']} {info['type']} — {info['message']}")
+
+    def _interactive_event(self, user_input):
             if user_input.startswith(":reply "):
                 self.handle_input(user_input[len(":reply "):], is_reply=True)
             elif user_input.startswith(":webapp "):
@@ -110,9 +143,8 @@ class MockRunner:
         if self.steps > self.limit or self.cancelled.is_set():
             raise InterruptedError("Превышен лимит инструкций или событие отменено")
 
+    @_event
     def handle_webapp_data(self, data: str) -> list[str]:
-        self.steps = 0
-        self.cancelled.clear()
         self.buttons.clear()
         self.responses = responses = []
         self.depth = 0
@@ -123,9 +155,8 @@ class MockRunner:
                 break
         return responses
 
+    @_event
     def handle_input(self, text: str, *, is_reply: bool = False) -> list[str]:
-        self.steps = 0
-        self.cancelled.clear()
         self.buttons.clear()
         self.responses = responses = []
         self.depth = 0
@@ -153,9 +184,8 @@ class MockRunner:
 
         return responses
 
+    @_event
     def press(self, index: int) -> list[str]:
-        self.steps = 0
-        self.cancelled.clear()
         if not 0 <= index < len(self.buttons):
             raise ValueError("Кнопка недоступна")
         button, text, variables = self.buttons[index]
@@ -186,112 +216,147 @@ class MockRunner:
             frame = dict(zip(fn.params, args))
             for name in fn.params[len(args):]:
                 frame[name] = self._eval_value(fn.defaults[name], incoming_text, frame)
-            return self._invoke(fn.body, incoming_text, responses, frame, is_reply=is_reply)
+            result = self._invoke(fn.body, incoming_text, responses, frame, is_reply=is_reply)
+            if len(self.returns) < 50:
+                self.returns.append((fn.name, result))
+            return result
         finally:
             self.depth -= 1
 
     def _execute_block(self, block, incoming_text: str, responses: list[str], variables=None, *, is_reply=False) -> None:
         if variables is None:
             variables = {}
+        if not self.depth:
+            self.locals = variables
         for stmt in block.statements:
-            self._tick()
-            if isinstance(stmt, ReturnStmt):
-                raise _Return(self._eval_value(stmt.value, incoming_text, variables) if stmt.value else None)
-            if isinstance(stmt, LoopControl):
-                raise _Flow(stmt.action)
-            if isinstance(stmt, LoopStmt):
-                def evaluate():
-                    return self._eval_value(stmt.expression, incoming_text, variables)
-                def body():
-                    self._tick()
+            try:
+                self._tick()
+                if isinstance(stmt, ThrowStmt):
+                    raise core._CoreUserError(core._redact(core._display(self._eval_value(stmt.value, incoming_text, variables))))
+                if isinstance(stmt, TryStmt):
+                    def execute(body):
+                        self._execute_block(body, incoming_text, responses, variables, is_reply=is_reply)
                     try:
-                        self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
-                    except _Flow as signal:
-                        return signal.args[0] == "break"
-                if not stmt.names:
-                    while evaluate():
-                        if body():
-                            break
+                        execute(stmt.body)
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        previous = variables.get(stmt.name, core._missing)
+                        variables[stmt.name] = core._error(exc)
+                        if len(self.errors) < 50:
+                            self.errors.append(variables[stmt.name])
+                        try:
+                            execute(stmt.handler)
+                        finally:
+                            if previous is core._missing:
+                                variables.pop(stmt.name, None)
+                            else:
+                                variables[stmt.name] = previous
+                    finally:
+                        if stmt.cleanup:
+                            execute(stmt.cleanup)
                     continue
-                saved = {k: variables[k] for k in stmt.names if k in variables}
-                try:
-                    for item in core._iterable(evaluate()):
-                        if len(stmt.names) == 1:
-                            variables[stmt.names[0]] = item
-                        else:
-                            variables[stmt.names[0]], variables[stmt.names[1]] = item
-                        if body():
-                            break
-                finally:
-                    for name in stmt.names:
-                        variables.pop(name, None)
-                    variables.update(saved)
-            elif isinstance(stmt, LogStmt):
-                level = "ERROR" if stmt.is_error else "LOG"
-                self.output(f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}")
-            elif isinstance(stmt, DeleteMessageStmt):
-                self.output("Bot > [удалено текущее сообщение]")
-            elif isinstance(stmt, BanUserStmt):
-                self.output(f"Bot > [бан пользователя {self.user_id}]")
-            elif isinstance(stmt, MuteUserStmt):
-                self.output(f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]")
-            elif isinstance(stmt, KickUserStmt):
-                self.output(f"Bot > [кик пользователя {self.user_id}]")
-            elif isinstance(stmt, PinMessageStmt):
-                if not stmt.reply:
-                    self.output("Bot > [закреплено текущее сообщение]")
-                elif is_reply:
-                    self.output("Bot > [закреплено исходное сообщение]")
-            elif isinstance(stmt, SendStmt):
-                msg = str(self._eval_value(stmt.message, incoming_text, variables))
-                self.output(f"Bot > {msg}")
-                responses.append(msg)
+                if isinstance(stmt, ReturnStmt):
+                    raise _Return(self._eval_value(stmt.value, incoming_text, variables) if stmt.value else None)
+                if isinstance(stmt, LoopControl):
+                    raise _Flow(stmt.action)
+                if isinstance(stmt, LoopStmt):
+                    def evaluate():
+                        return self._eval_value(stmt.expression, incoming_text, variables)
+                    def body():
+                        self._tick()
+                        try:
+                            self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
+                        except _Flow as signal:
+                            return signal.args[0] == "break"
+                    if not stmt.names:
+                        while evaluate():
+                            if body():
+                                break
+                        continue
+                    saved = {k: variables[k] for k in stmt.names if k in variables}
+                    try:
+                        for item in core._iterable(evaluate()):
+                            if len(stmt.names) == 1:
+                                variables[stmt.names[0]] = item
+                            else:
+                                variables[stmt.names[0]], variables[stmt.names[1]] = item
+                            if body():
+                                break
+                    finally:
+                        for name in stmt.names:
+                            variables.pop(name, None)
+                        variables.update(saved)
+                elif isinstance(stmt, LogStmt):
+                    level = "ERROR" if stmt.is_error else "LOG"
+                    self.output(f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}")
+                elif isinstance(stmt, DeleteMessageStmt):
+                    self.output("Bot > [удалено текущее сообщение]")
+                elif isinstance(stmt, BanUserStmt):
+                    self.output(f"Bot > [бан пользователя {self.user_id}]")
+                elif isinstance(stmt, MuteUserStmt):
+                    self.output(f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]")
+                elif isinstance(stmt, KickUserStmt):
+                    self.output(f"Bot > [кик пользователя {self.user_id}]")
+                elif isinstance(stmt, PinMessageStmt):
+                    if not stmt.reply:
+                        self.output("Bot > [закреплено текущее сообщение]")
+                    elif is_reply:
+                        self.output("Bot > [закреплено исходное сообщение]")
+                elif isinstance(stmt, SendStmt):
+                    msg = str(self._eval_value(stmt.message, incoming_text, variables))
+                    self.output(f"Bot > {msg}")
+                    responses.append(msg)
 
-            elif isinstance(stmt, StoreStmt):
-                ev = lambda x: self._eval_value(x, incoming_text, variables)
-                core._store(ev(stmt.target.target), stmt.target.member if isinstance(stmt.target, MemberAccessExpr) else ev(stmt.target.index), stmt.op, ev(stmt.value))
-            elif isinstance(stmt, AugAssignStmt) and isinstance(stmt.target, Identifier):
-                name = stmt.target.name
-                variables[name] = core._binary(stmt.op[0], variables[name], self._eval_value(stmt.value, incoming_text, variables))
-            elif isinstance(stmt, ExprStmt):
-                self._eval_value(stmt.expr, incoming_text, variables)
-            elif isinstance(stmt, VariableAssignStmt):
-                variables[stmt.name] = self._eval_value(stmt.value, incoming_text, variables)
+                elif isinstance(stmt, StoreStmt):
+                    ev = lambda x: self._eval_value(x, incoming_text, variables)
+                    core._store(ev(stmt.target.target), stmt.target.member if isinstance(stmt.target, MemberAccessExpr) else ev(stmt.target.index), stmt.op, ev(stmt.value))
+                elif isinstance(stmt, AugAssignStmt) and isinstance(stmt.target, Identifier):
+                    name = stmt.target.name
+                    variables[name] = core._binary(stmt.op[0], variables[name], self._eval_value(stmt.value, incoming_text, variables))
+                elif isinstance(stmt, ExprStmt):
+                    self._eval_value(stmt.expr, incoming_text, variables)
+                elif isinstance(stmt, VariableAssignStmt):
+                    variables[stmt.name] = self._eval_value(stmt.value, incoming_text, variables)
 
-            elif isinstance(stmt, IfStmt):
-                condition = self._eval_value(stmt.condition, incoming_text, variables)
-                branch = stmt.then_branch if condition else stmt.else_branch
-                if branch is not None:
-                    self._execute_block(branch, incoming_text, responses, variables, is_reply=is_reply)
+                elif isinstance(stmt, IfStmt):
+                    condition = self._eval_value(stmt.condition, incoming_text, variables)
+                    branch = stmt.then_branch if condition else stmt.else_branch
+                    if branch is not None:
+                        self._execute_block(branch, incoming_text, responses, variables, is_reply=is_reply)
 
-            elif isinstance(stmt, ButtonsBlock):
-                self.output("       [ Клавиатура: ]")
-                for btn in stmt.buttons:
-                    self.buttons.append((btn, incoming_text, variables.copy()))
-                    emoji = f"{btn.icon_emoji} " if btn.icon_emoji else ""
-                    suffix = f" (Mini App: {btn.target.args[0].value})" if btn.is_webapp else ""
-                    self.output(f"       🔘 [{emoji}{btn.label}]{suffix}")
+                elif isinstance(stmt, ButtonsBlock):
+                    self.output("       [ Клавиатура: ]")
+                    for btn in stmt.buttons:
+                        self.buttons.append((btn, incoming_text, variables.copy()))
+                        emoji = f"{btn.icon_emoji} " if btn.icon_emoji else ""
+                        suffix = f" (Mini App: {btn.target.args[0].value})" if btn.is_webapp else ""
+                        self.output(f"       🔘 [{emoji}{btn.label}]{suffix}")
 
-            elif isinstance(stmt, SendMediaStmt):
-                self.output(f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}")
+                elif isinstance(stmt, SendMediaStmt):
+                    self.output(f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}")
 
-            elif isinstance(stmt, SendPollStmt):
-                q = getattr(stmt.question, "value", str(stmt.question))
-                self.output(f"🤖 Бот > 📊 [Опрос] {q}")
+                elif isinstance(stmt, SendPollStmt):
+                    q = getattr(stmt.question, "value", str(stmt.question))
+                    self.output(f"🤖 Бот > 📊 [Опрос] {q}")
 
-            elif isinstance(stmt, SendChecklistStmt):
-                t = getattr(stmt.title, "value", str(stmt.title))
-                self.output(f"🤖 Бот > 📋 [Чек-лист: {t}]")
-                for task in stmt.tasks:
-                    self.output(f"         ⬜ {task}")
+                elif isinstance(stmt, SendChecklistStmt):
+                    t = getattr(stmt.title, "value", str(stmt.title))
+                    self.output(f"🤖 Бот > 📋 [Чек-лист: {t}]")
+                    for task in stmt.tasks:
+                        self.output(f"         ⬜ {task}")
 
-            elif isinstance(stmt, SendRichStmt):
-                self.output("🤖 Бот > 📄 [Rich Message]")
-                for blk in stmt.blocks:
-                    self.output(f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}")
+                elif isinstance(stmt, SendRichStmt):
+                    self.output("🤖 Бот > 📄 [Rich Message]")
+                    for blk in stmt.blocks:
+                        self.output(f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}")
 
-            elif isinstance(stmt, ReactStmt):
-                self.output("🤖 Бот > 👍 Поставил реакцию на сообщение")
+                elif isinstance(stmt, ReactStmt):
+                    self.output("🤖 Бот > 👍 Поставил реакцию на сообщение")
+
+            except Exception as exc:
+                core._locate(exc, Path(stmt.span.file_path or "<код>").name, stmt.span.line)
+                raise
 
     def _eval_value(self, expr, incoming_text: str, variables: dict):
         def ev(x):
@@ -301,6 +366,11 @@ class MockRunner:
             return core._convert(expr.func_name, *map(ev,expr.args))
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "range":
             return core._range(*map(ev, expr.args))
+        if isinstance(expr, CallApiExpr):
+            params = {k:ev(v) for k,v in expr.params.items()}
+            if expr.api_name not in self.apis:
+                raise ConnectionError("API недоступен в эмуляторе")
+            return self.apis[expr.api_name](params)
         if isinstance(expr, DictLiteral):
             return {k: ev(v) for k, v in expr.entries.items()}
         if isinstance(expr, ListLiteral):

@@ -1,6 +1,7 @@
 """Общие правила генерации выражений и инструкций."""
 
 from importlib.resources import files
+from pathlib import Path
 from telelang import core
 from telelang.parser import ast_nodes as nodes
 
@@ -20,8 +21,34 @@ def binding(owner, name):
     return getattr(owner, "bindings", {}).get(name, local(name))
 
 
+def mark_location(lines, offset, stmt, pad):
+    if len(lines) == offset:
+        return
+    filename = Path(stmt.span.file_path or "<код>").name
+    lines[offset:] = [pad + "try:", *("    " + line for line in lines[offset:]),
+                      pad + "except Exception as _failure:",
+                      f"{pad}    _locate(_failure, {filename!r}, {stmt.span.line})",
+                      pad + "    raise"]
+
+
 def emit_statement(stmt, owner, pad):
     emit = owner._emit_expression
+    if isinstance(stmt, nodes.ThrowStmt):
+        return [f"{pad}raise _CoreUserError(_redact(_display({emit(stmt.value)})))"]
+    if isinstance(stmt, nodes.TryStmt):
+        def block(body):
+            return owner._emit_block(body, len(pad)+4) or [pad + "    pass"]
+        lines = [pad + "try:", *block(stmt.body), pad + "except Exception as _caught:"]
+        previous = getattr(owner, "bindings", {})
+        name = f"_caught_{len(pad)}"
+        try:
+            owner.bindings = {**previous, stmt.name:name}
+            lines.extend([f"{pad}    {name} = _error(_caught)", *block(stmt.handler)])
+        finally:
+            owner.bindings = previous
+        if stmt.cleanup:
+            lines.extend([pad + "finally:", *block(stmt.cleanup)])
+        return lines
     if isinstance(stmt, nodes.ReturnStmt):
         return [pad + ("return " + emit(stmt.value) if stmt.value else "return")]
     if isinstance(stmt, nodes.LoopControl):
