@@ -15,20 +15,42 @@ def local(name):
     return "_local_" + name
 
 
-def emit_statement(stmt, emit, pad):
+def binding(owner, name):
+    return getattr(owner, "bindings", {}).get(name, local(name))
+
+
+def emit_statement(stmt, owner, pad):
+    emit = owner._emit_expression
+    if isinstance(stmt, nodes.LoopStmt):
+        value = emit(stmt.expression)
+        previous = getattr(owner, "bindings", {})
+        try:
+            if stmt.names:
+                targets = [f"_loop_{len(pad)}_{i}" for i in range(len(stmt.names))]
+                owner.bindings = {**previous, **dict(zip(stmt.names, targets))}
+                header = f"for {', '.join(targets)} in _iterable({value})"
+            else:
+                header = f"while {value}"
+            body = owner._emit_block(stmt.body, len(pad) + 4)
+            return [f"{pad}{header}:", f"{pad}    await asyncio.sleep(0)", *body]
+        finally:
+            owner.bindings = previous
     if isinstance(stmt, nodes.StoreStmt):
         target = stmt.target
         key = repr(target.member) if isinstance(target, nodes.MemberAccessExpr) else emit(target.index)
         return [f"{pad}_store({emit(target.target)}, {key}, {stmt.op!r}, {emit(stmt.value)})"]
     if isinstance(stmt, nodes.VariableAssignStmt):
-        return [f"{pad}{local(stmt.name)} = {emit(stmt.value)}"]
+        return [f"{pad}{binding(owner, stmt.name)} = {emit(stmt.value)}"]
     if isinstance(stmt, nodes.AugAssignStmt) and isinstance(stmt.target, nodes.Identifier):
-        name = local(stmt.target.name)
+        name = binding(owner, stmt.target.name)
         return [f"{pad}{name} = _binary({stmt.op[0]!r}, {name}, {emit(stmt.value)})"]
     return None
 
 
-def emit_std(expr, emit):
+def emit_std(expr, owner):
+    emit = owner._emit_expression
+    if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "range":
+        return "_range(" + ", ".join(map(emit, expr.args)) + ")"
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "random":
         return f"_tl_randint({emit(expr.args[0])}, {emit(expr.args[1])})"
     if isinstance(expr, nodes.StringLiteral):
@@ -41,7 +63,7 @@ def emit_std(expr, emit):
     if isinstance(expr, nodes.Identifier):
         if expr.name in ("user", "chat", "message", "webapp_data", "elapsed_ms"):
             return expr.name
-        return local(expr.name)
+        return binding(owner, expr.name)
     if isinstance(expr, nodes.DictLiteral):
         return "{" + ", ".join(f"{k!r}: {emit(v)}" for k, v in expr.entries.items()) + "}"
     if isinstance(expr, nodes.ListLiteral):

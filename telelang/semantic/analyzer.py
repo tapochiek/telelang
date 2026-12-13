@@ -7,6 +7,7 @@ from telelang import core
 from typing import Any, Optional
 from telelang.errors import TeleLangSemanticError
 from telelang.parser.ast_nodes import (
+    LoopStmt,
     walk, FunctionCallExpr, MethodExpr, Identifier, VariableAssignStmt, IndexExpr,
     ApiDecl,
     AskStmt,
@@ -162,7 +163,7 @@ class SemanticAnalyzer:
                 reject("Недопустимое имя команды.")
             if isinstance(node, FunctionDecl) and (keyword.iskeyword(node.name) or node.name.startswith("_")):
                 reject("Зарезервированное имя функции.")
-            if isinstance(node, FunctionCallExpr) and node.func_name not in self.functions and node.func_name not in ("random", "url", "webapp", "t"):
+            if isinstance(node, FunctionCallExpr) and node.func_name not in self.functions and node.func_name not in ("range", "random", "url", "webapp", "t"):
                 reject(f"Неизвестная функция {node.func_name}.")
             if isinstance(node, MemberAccessExpr):
                 if node.member.startswith("_"):
@@ -330,6 +331,10 @@ class SemanticAnalyzer:
                     hint="Платежи поддерживаются только в режиме 'bot' через Telegram Bot API.",
                 )
 
+        elif isinstance(stmt, LoopStmt):
+            if len(set(stmt.names)) != len(stmt.names):
+                raise TeleLangSemanticError("Имена в for должны отличаться.", stmt.span, self.source)
+            self._check_block(stmt.body)
         elif isinstance(stmt, IfStmt):
             self._check_block(stmt.then_branch)
             if stmt.else_branch:

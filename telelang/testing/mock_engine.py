@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 from telelang import core
+import os
 import operator
+from threading import Event
 import random
 import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    LoopStmt,
     DictLiteral,
     ListLiteral, AugAssignStmt,
     UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
@@ -41,10 +44,13 @@ from telelang.parser.ast_nodes import (
 class MockRunner:
     """Локальный эмулятор Telegram-бота для интерактивного тестирования в терминале."""
 
-    def __init__(self, file_path: str | Path, *, confined=False, output=print):
+    def __init__(self, file_path: str | Path, *, confined=False, output=print, limit=None):
         self.file_path = Path(file_path).resolve()
         self.compiler = TeleCompiler()
         self.program, self.resolver, *_ = self.compiler.load_project(self.file_path, confined=confined)
+        self.limit = int(os.environ.get("TELE_TEST_LIMIT", "50000")) if limit is None else limit
+        self.cancelled = Event()
+        self.steps = 0
         self.output = output
         self.buttons = []
         self.user_name = "Тестер"
@@ -86,7 +92,17 @@ class MockRunner:
             else:
                 self.handle_input(user_input)
 
+    def cancel(self):
+        self.cancelled.set()
+
+    def _tick(self):
+        self.steps += 1
+        if self.steps > self.limit or self.cancelled.is_set():
+            raise InterruptedError("Превышен лимит инструкций или событие отменено")
+
     def handle_webapp_data(self, data: str) -> list[str]:
+        self.steps = 0
+        self.cancelled.clear()
         self.buttons.clear()
         responses = []
         for decl in self.program.declarations:
@@ -96,6 +112,8 @@ class MockRunner:
         return responses
 
     def handle_input(self, text: str, *, is_reply: bool = False) -> list[str]:
+        self.steps = 0
+        self.cancelled.clear()
         self.buttons.clear()
         responses = []
         matched = False
@@ -121,6 +139,8 @@ class MockRunner:
         return responses
 
     def press(self, index: int) -> list[str]:
+        self.steps = 0
+        self.cancelled.clear()
         if not 0 <= index < len(self.buttons):
             raise ValueError("Кнопка недоступна")
         button, text, variables = self.buttons[index]
@@ -145,7 +165,30 @@ class MockRunner:
         if variables is None:
             variables = {}
         for stmt in block.statements:
-            if isinstance(stmt, ExprStmt) and isinstance(stmt.expr, FunctionCallExpr):
+            self._tick()
+            if isinstance(stmt, LoopStmt):
+                def evaluate():
+                    return self._eval_value(stmt.expression, incoming_text, variables)
+                def body():
+                    self._tick()
+                    self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
+                if not stmt.names:
+                    while evaluate():
+                        body()
+                    continue
+                saved = {k: variables[k] for k in stmt.names if k in variables}
+                try:
+                    for item in core._iterable(evaluate()):
+                        if len(stmt.names) == 1:
+                            variables[stmt.names[0]] = item
+                        else:
+                            variables[stmt.names[0]], variables[stmt.names[1]] = item
+                        body()
+                finally:
+                    for name in stmt.names:
+                        variables.pop(name, None)
+                    variables.update(saved)
+            elif isinstance(stmt, ExprStmt) and isinstance(stmt.expr, FunctionCallExpr):
                 self.call_function(stmt.expr, incoming_text, variables, responses, is_reply=is_reply)
             elif isinstance(stmt, LogStmt):
                 level = "ERROR" if stmt.is_error else "LOG"
@@ -218,6 +261,8 @@ class MockRunner:
         def ev(x):
             return self._eval_value(x, incoming_text, variables)
 
+        if isinstance(expr, FunctionCallExpr) and expr.func_name == "range":
+            return core._range(*map(ev, expr.args))
         if isinstance(expr, DictLiteral):
             return {k: ev(v) for k, v in expr.entries.items()}
         if isinstance(expr, ListLiteral):

@@ -481,3 +481,10 @@ def walk(node):
 @dataclass(frozen=True)
 class DictLiteral(Expr):
     entries: dict[str, Expr]
+
+
+@dataclass(frozen=True)
+class LoopStmt(Stmt):
+    names: list[str]
+    expression: Expr
+    body: Block

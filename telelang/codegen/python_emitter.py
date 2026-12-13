@@ -550,7 +550,7 @@ class PythonEmitter:
             if isinstance(stmt, ButtonsBlock):
                 continue
 
-            common = emit_statement(stmt, self._emit_expression, pad)
+            common = emit_statement(stmt, self, pad)
             if common is not None:
                 lines.extend(common)
             elif isinstance(stmt, DeleteMessageStmt):
@@ -816,7 +816,7 @@ class PythonEmitter:
         return lines
 
     def _emit_expression(self, expr: Expr) -> str:
-        std_code = emit_std(expr, self._emit_expression)
+        std_code = emit_std(expr, self)
         if std_code is not None:
             return std_code
 
