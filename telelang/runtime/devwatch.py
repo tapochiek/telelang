@@ -32,6 +32,9 @@ class DevWatcher:
             if p not in tracked:
                 tracked.append(p)
 
+        lock = self.watch_dir / "tele.lock"
+        if lock.exists():
+            tracked.append(lock)
         env_file = self.watch_dir / ".env"
         if env_file.exists() and env_file not in tracked:
             tracked.append(env_file)

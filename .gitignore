@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+.telepackages/
+.tele-stage-*/
+.tele-runtime.zip

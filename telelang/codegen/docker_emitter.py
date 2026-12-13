@@ -1,42 +1,50 @@
 """Генератор Docker-окружения для проектов TeleLang."""
 
 from __future__ import annotations
+import io
+import json
+import re
+import zipfile
 from pathlib import Path
+
+from telelang.errors import TeleLangError
 
 
 class DockerEmitter:
     """Генерирует Dockerfile, docker-compose.yml и .dockerignore для проекта TeleLang."""
 
     @classmethod
-    def emit(cls, project_dir: Path, project_name: str, is_userbot: bool = False) -> tuple[Path, Path, Path]:
+    def emit(cls, project_dir: Path, project_name: str, is_userbot: bool = False, entrypoint: str = ".") -> tuple[Path, Path, Path]:
         """Генерирует файлы Docker в директории проекта."""
         dockerfile_path = project_dir / "Dockerfile"
         compose_path = project_dir / "docker-compose.yml"
         dockerignore_path = project_dir / ".dockerignore"
 
         # 1. Dockerfile
-        clean_name = project_name.lower().replace("-", "_").replace(" ", "_")
-        extra_pkgs = " telethon>=1.30.0" if is_userbot else ""
+        clean_name = re.sub("[^a-z0-9_]", "_", project_name.lower()).strip("_") or "telelang"
+        extra_pkgs = " 'telethon>=1.30.0'" if is_userbot else ""
+        # Этот же компилятор должен быть доступен в контейнере без установки из Git.
+        runtime = project_dir / ".tele-runtime.zip"
+        marker = b"TeleLang runtime"
+        if runtime.is_symlink() or (runtime.exists() and not runtime.read_bytes().endswith(marker)):
+            raise TeleLangError("Не удалось записать .tele-runtime.zip: путь уже занят.")
+        source = Path(__file__).resolve().parents[1]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.comment = marker
+            for path in sorted(source.rglob("*.py")):
+                bundle.write(path, path.relative_to(source.parent))
 
-        dockerfile_content = f"""# Dockerfile для проекта TeleLang ({project_name})
+        runtime.write_bytes(data.getvalue())
+        command = json.dumps(["python", "-m", "telelang.cli.main", "run", entrypoint], ensure_ascii=False)
+        dockerfile_content = f"""# Dockerfile для проекта TeleLang ({clean_name})
 FROM python:3.12-slim
 
 WORKDIR /app
-
-ENV PYTHONUNBUFFERED=1 \\
-    PYTHONDONTWRITEBYTECODE=1
-
-RUN apt-get update && apt-get install -y --no-install-recommends \\
-    curl \\
-    && rm -rf /var/lib/apt/lists/*
-
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/.tele-runtime.zip
+RUN pip install --no-cache-dir 'aiogram>=3.0.0' 'aiosqlite>=0.19.0' 'python-dotenv>=1.0.0' 'aiohttp>=3.8.0'{extra_pkgs}
 COPY . /app/
-
-RUN pip install --no-cache-dir --upgrade pip && \\
-    pip install --no-cache-dir aiogram>=3.0.0 aiosqlite>=0.19.0 python-dotenv>=1.0.0 aiohttp>=3.8.0{extra_pkgs}
-
-# Запуск проекта через встроенный CLI TeleLang
-CMD ["python", "-m", "telelang.cli.main", "run", "."]
+CMD {command}
 """
         dockerfile_path.write_text(dockerfile_content, encoding="utf-8")
 
@@ -66,7 +74,11 @@ services:
 *$py.class
 .git/
 .gitignore
-.env.local
+.env
+.env.*
+database/
+sessions/
+.tele-stage-*/
 .venv/
 venv/
 *.log

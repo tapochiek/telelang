@@ -81,6 +81,13 @@ def create_arg_parser() -> argparse.ArgumentParser:
     docker_parser = subparsers.add_parser("docker", help="Сгенерировать Dockerfile и docker-compose.yml для деплоя")
     docker_parser.add_argument("target", nargs="?", default=".", help="Путь к проекту или файлу (по умолчанию: .)")
 
+    install = subparsers.add_parser("install", help="Установить пакет GitHub или зависимости tele.json")
+    install.add_argument("package", nargs="?", metavar="owner/repository[@version]")
+    uninstall = subparsers.add_parser("uninstall", help="Удалить зависимость")
+    uninstall.add_argument("package", metavar="owner/repository")
+    subparsers.add_parser("update", help="Обновить зависимости согласно tele.json")
+    subparsers.add_parser("list", help="Показать установленные пакеты")
+
     return parser
 
 
@@ -175,6 +182,15 @@ def main(args: Optional[list[str]] = None) -> int:
     if not parsed_args.command:
         parser.print_help()
         return 0
+
+    if parsed_args.command in ("install", "uninstall", "update", "list"):
+        from telelang.packages import manage
+        try:
+            manage(Path.cwd(), parsed_args.command, getattr(parsed_args, "package", None))
+            return 0
+        except (TeleLangError, OSError) as exc:
+            print(f"[tele {parsed_args.command}] {exc}", file=sys.stderr)
+            return 1
 
     if parsed_args.command == "run":
         return handle_run(parsed_args.file, parsed_args.token)
@@ -320,7 +336,7 @@ def handle_docker(target_path: str = ".") -> int:
         prog, _, _, _, _ = TeleCompiler.load_project(entrypoint)
         is_userbot = any(isinstance(d, UserbotDecl) for d in prog.declarations)
 
-        df, dc, di = DockerEmitter.emit(project_dir, project_name, is_userbot=is_userbot)
+        df, dc, di = DockerEmitter.emit(project_dir, project_name, is_userbot=is_userbot, entrypoint=entrypoint.name)
         print(f"[OK] Docker-окружение успешно сгенерировано для проекта '{project_name}':")
         print(f"  - {df.name}")
         print(f"  - {dc.name}")
