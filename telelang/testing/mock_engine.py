@@ -12,6 +12,8 @@ from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
     BinaryExpr,
     CommandDecl,
+    ExprStmt,
+    FunctionDecl,
     IfStmt,
     FunctionCallExpr,
     Identifier,
@@ -112,11 +114,21 @@ class MockRunner:
 
         return responses
 
+    def call_function(self, call, incoming_text, variables, responses, *, is_reply=False):
+        for decl in self.program.declarations:
+            if isinstance(decl, FunctionDecl) and decl.name == call.func_name:
+                args = [self._eval_value(arg, incoming_text, variables) for arg in call.args]
+                self._execute_block(decl.body, incoming_text, responses,
+                                    dict(zip(decl.params, args)), is_reply=is_reply)
+                return
+
     def _execute_block(self, block, incoming_text: str, responses: list[str], variables=None, *, is_reply=False) -> None:
         if variables is None:
             variables = {}
         for stmt in block.statements:
-            if isinstance(stmt, DeleteMessageStmt):
+            if isinstance(stmt, ExprStmt) and isinstance(stmt.expr, FunctionCallExpr):
+                self.call_function(stmt.expr, incoming_text, variables, responses, is_reply=is_reply)
+            elif isinstance(stmt, DeleteMessageStmt):
                 print("Bot > [удалено текущее сообщение]")
             elif isinstance(stmt, BanUserStmt):
                 print(f"Bot > [бан пользователя {self.user_id}]")
@@ -211,6 +223,6 @@ class MockRunner:
         val = val.replace("{user.id}", str(self.user_id))
         val = val.replace("{user.username}", self.user_username)
         val = val.replace("{message.text}", incoming_text)
-        if "webapp_data" in variables:
-            val = val.replace("{webapp_data}", str(variables["webapp_data"]))
+        for key, value in variables.items():
+            val = val.replace("{" + key + "}", str(value))
         return val

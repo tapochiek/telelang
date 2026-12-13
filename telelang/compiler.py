@@ -13,6 +13,7 @@ from telelang.parser.ast_nodes import (
     Program,
 )
 from telelang.parser.parser import Parser
+from telelang.packages import CACHE, package_path
 from telelang.semantic.analyzer import SemanticAnalyzer
 
 
@@ -29,6 +30,9 @@ class ModuleResolver:
     def resolve(self, entrypoint_path: Path) -> Program:
         """Рекурсивно разрешает все импорты начиная с точки входа."""
         entry = entrypoint_path.resolve()
+        self.root = entry.parent
+        self.cache = self.root / CACHE
+        self.package_declarations = []
         return self._load_file(entry)
 
     def _load_file(self, file_path: Path) -> Program:
@@ -66,55 +70,40 @@ class ModuleResolver:
 
         for decl in program.declarations:
             if isinstance(decl, ImportDecl):
-                # Разрешаем путь относительно текущего файла
-                raw_target = file_path.parent / decl.path
-                imported_path = raw_target.resolve()
-
-                # Автоматическое дополнение расширения .tl если не указано
-                if not imported_path.exists() and imported_path.with_suffix(".tl").exists():
-                    imported_path = imported_path.with_suffix(".tl")
-
+                package_import = decl.path.startswith("pkg:")
+                target = package_path(self.root, decl.path) if package_import else file_path.parent / decl.path
+                if not target.exists() and target.suffix != ".tl":
+                    target = target.with_suffix(".tl")
+                boundary = None
+                if package_import:
+                    boundary = self.cache.joinpath(*target.relative_to(self.cache).parts[:2])
+                elif file_path.is_relative_to(self.cache):
+                    boundary = self.cache.joinpath(*file_path.relative_to(self.cache).parts[:2])
+                elif target.resolve().is_relative_to(self.cache):
+                    raise TeleLangError("Используйте импорт pkg:owner/repository.")
+                imported_path = target.resolve()
+                if boundary and not imported_path.is_relative_to(boundary):
+                    raise TeleLangError("Импорт за пределами пакета запрещён.")
                 if not imported_path.exists():
-                    raise TeleLangError(
-                        f"Импортируемый путь '{decl.path}' не найден (искался в '{imported_path}').",
-                        hint="Проверьте правильность пути к файлу или папке.",
-                    )
-
-                # 1. Импорт директории (например, import "commands/")
+                    raise TeleLangError(f"Импортируемый путь '{decl.path}' не найден.")
                 if imported_path.is_dir():
                     self.imported_dirs.add(imported_path)
-                    child_tl_files = sorted(list(imported_path.glob("*.tl")))
-                    for child_file in child_tl_files:
-                        child_prog = self._load_file(child_file)
-                        for imp_decl in child_prog.declarations:
-                            if isinstance(imp_decl, ImportDecl):
-                                continue
-                            if decl.alias and isinstance(imp_decl, FunctionDecl):
-                                aliased_fn = FunctionDecl(
-                                    name=f"{decl.alias}_{imp_decl.name}",
-                                    body=imp_decl.body,
-                                    params=imp_decl.params,
-                                    span=imp_decl.span,
-                                )
-                                merged_declarations.append(aliased_fn)
-                            else:
-                                merged_declarations.append(imp_decl)
+                    children = sorted(imported_path.glob("*.tl"))
                 else:
-                    # 2. Импорт отдельного файла
-                    imported_prog = self._load_file(imported_path)
-                    for imp_decl in imported_prog.declarations:
-                        if isinstance(imp_decl, ImportDecl):
-                            continue
-                        if decl.alias and isinstance(imp_decl, FunctionDecl):
-                            aliased_fn = FunctionDecl(
-                                name=f"{decl.alias}_{imp_decl.name}",
-                                body=imp_decl.body,
-                                params=imp_decl.params,
-                                span=imp_decl.span,
-                            )
-                            merged_declarations.append(aliased_fn)
-                        else:
-                            merged_declarations.append(imp_decl)
+                    children = [imported_path]
+                for child in children:
+                    if boundary and (child.resolve() != child or child.suffix != ".tl"):
+                        raise TeleLangError("Недопустимый модуль пакета.")
+                    if boundary and child in self.loaded_files and not decl.alias:
+                        continue
+                    imported = self._load_file(child.resolve())
+                    for item in imported.declarations:
+                        if decl.alias and isinstance(item, FunctionDecl):
+                            item = FunctionDecl(name=f"{decl.alias}_{item.name}", body=item.body,
+                                                params=item.params, span=item.span)
+                        merged_declarations.append(item)
+                        if package_import and not file_path.is_relative_to(self.cache):
+                            self.package_declarations.append(item)
             else:
                 merged_declarations.append(decl)
 

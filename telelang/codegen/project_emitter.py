@@ -48,6 +48,7 @@ class ProjectEmitter:
         self.has_webapp_data = any(
             isinstance(decl, OnMessageDecl) and decl.webapp_data for decl in self.merged_prog.declarations
         )
+        self.package_functions = [d.name for d in self.resolver.package_declarations if isinstance(d, FunctionDecl)]
         if output_dir:
             self.output_dir = Path(output_dir).resolve()
         else:
@@ -71,8 +72,16 @@ class ProjectEmitter:
         package_routers: dict[str, list[str]] = {}  # folder_name -> [module_name, ...]
         toplevel_routers: list[str] = []
 
+        if self.resolver.package_declarations:
+            from telelang.errors import TeleLangError
+            if (self.project_dir / "tele_packages.tl").exists() or (self.project_dir / "tele_packages").exists():
+                raise TeleLangError("Имя tele_packages занято модулем зависимостей.")
+            packages = Program(declarations=self.resolver.package_declarations, span=self.merged_prog.span)
+            if self._emit_child_module(packages, self.output_dir / "tele_packages.py", "tele_packages"):
+                toplevel_routers.append("tele_packages")
+
         for file_path in self.resolver.resolved_files:
-            if file_path == self.entrypoint:
+            if file_path == self.entrypoint or file_path.is_relative_to(self.resolver.cache):
                 continue
 
             rel_path = file_path.relative_to(self.project_dir)
@@ -248,6 +257,8 @@ class ProjectEmitter:
         """Компилирует один модуль проекта в файл .py с Router'ом или сервисными функциями."""
         emitter = PythonEmitter(prog, project_has_webapp_data=self.has_webapp_data)
         emitter.emit()
+        emitter.callbacks.clear()
+        emitter.callback_counter = 0
 
         has_router = bool(emitter.commands or emitter.on_messages or emitter.callbacks or emitter.states)
 
@@ -268,6 +279,8 @@ class ProjectEmitter:
             "",
         ]
 
+        if module_name != "tele_packages" and self.package_functions:
+            lines.append("from tele_packages import " + ", ".join(self.package_functions))
         if has_router:
             clean_tag = module_name.replace("-", "_").replace(".", "_")
             lines.append(f"router = Router(name={clean_tag!r})\n")
@@ -344,6 +357,8 @@ class ProjectEmitter:
         entry_prog = self.resolver.file_programs.get(self.entrypoint, Program(declarations=[], span=SourceSpan(1, 1)))
         entry_emitter = PythonEmitter(entry_prog, project_has_webapp_data=self.has_webapp_data)
         entry_emitter.emit()
+        entry_emitter.callbacks.clear()
+        entry_emitter.callback_counter = 0
 
         has_entry_router = bool(entry_emitter.commands or entry_emitter.on_messages or entry_emitter.callbacks)
 
@@ -363,9 +378,13 @@ class ProjectEmitter:
             "from aiogram.filters import Command",
             "from aiogram.fsm.context import FSMContext",
             "from aiogram.fsm.storage.memory import MemoryStorage",
-            "from core import init_db, _CtxUser, _CtxChat, _get_user_db",
+            "from core import init_db, _CtxUser, _CtxChat, _CtxMsg, _TeleStates, _get_user_db, _set_user_db, _update_user_db, DB_PATH",
+            "from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile",
             "",
         ]
+
+        if self.package_functions:
+            lines.append("from tele_packages import " + ", ".join(self.package_functions))
 
         # Импорт роутеров из пакетов
         for pkg in package_routers.keys():
@@ -401,12 +420,16 @@ class ProjectEmitter:
         if has_entry_router:
             lines.append("\n# Хэндлеры, объявленные непосредственно в главном файле")
             lines.append("router = Router(name='main')")
+            for fn in entry_emitter.functions:
+                lines.extend(entry_emitter._emit_user_function(fn))
             for idx, cmd in enumerate(entry_emitter.commands):
                 lines.extend(entry_emitter._emit_command(cmd, idx))
                 lines.append("")
             for idx, on_msg in enumerate(entry_emitter.on_messages):
                 lines.extend(entry_emitter._emit_on_message(on_msg, idx))
                 lines.append("")
+            for cb_id, _, call_expr in entry_emitter.callbacks:
+                lines.extend(entry_emitter._emit_callback_handler(cb_id, call_expr))
             lines.append("dp.include_router(router)")
 
         lines.extend([

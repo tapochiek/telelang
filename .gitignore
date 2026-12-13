@@ -3,3 +3,4 @@
 !.env.example
 .telepackages/
 .tele-stage-*/
+.tele-runtime.zip
