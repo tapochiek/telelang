@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    ReturnStmt, NullLiteral,
     LoopControl,
     LoopStmt,
     DictLiteral,
@@ -40,6 +41,10 @@ from telelang.parser.ast_nodes import (
     SendRichStmt,
     ReactStmt,
 )
+
+
+class _Return(BaseException):
+    pass
 
 
 class _Flow(BaseException):
@@ -109,10 +114,12 @@ class MockRunner:
         self.steps = 0
         self.cancelled.clear()
         self.buttons.clear()
-        responses = []
+        self.responses = responses = []
+        self.depth = 0
+        self.is_reply = False
         for decl in self.program.declarations:
             if isinstance(decl, OnMessageDecl) and decl.webapp_data:
-                self._execute_block(decl.body, "", responses, {"webapp_data": data})
+                self._invoke(decl.body, "", responses, {"webapp_data": data})
                 break
         return responses
 
@@ -120,7 +127,10 @@ class MockRunner:
         self.steps = 0
         self.cancelled.clear()
         self.buttons.clear()
-        responses = []
+        self.responses = responses = []
+        self.depth = 0
+        self.is_reply = False
+        self.is_reply = is_reply
         matched = False
 
         if text.startswith("/"):
@@ -128,14 +138,14 @@ class MockRunner:
             for decl in self.program.declarations:
                 if isinstance(decl, CommandDecl) and decl.command == cmd_name:
                     matched = True
-                    self._execute_block(decl.body, text, responses, is_reply=is_reply)
+                    self._invoke(decl.body, text, responses, is_reply=is_reply)
                     break
 
         if not matched:
             for decl in self.program.declarations:
                 if isinstance(decl, OnMessageDecl) and not decl.webapp_data:
                     matched = True
-                    self._execute_block(decl.body, text, responses, is_reply=is_reply)
+                    self._invoke(decl.body, text, responses, is_reply=is_reply)
                     break
 
         if not matched:
@@ -150,7 +160,9 @@ class MockRunner:
             raise ValueError("Кнопка недоступна")
         button, text, variables = self.buttons[index]
         target = button.target
-        responses = []
+        self.responses = responses = []
+        self.depth = 0
+        self.is_reply = False
         if isinstance(target, FunctionCallExpr) and target.func_name in ("url", "webapp"):
             self.output(f"{target.func_name}: {self._eval_value(target.args[0], text, variables)}")
         elif isinstance(target, FunctionCallExpr):
@@ -158,19 +170,33 @@ class MockRunner:
             self.call_function(target, text, variables, responses)
         return responses
 
+    def _invoke(self, *args, **kwargs):
+        try:
+            self._execute_block(*args, **kwargs)
+        except _Return as result:
+            return result.args[0]
+
     def call_function(self, call, incoming_text, variables, responses, *, is_reply=False):
-        for decl in self.program.declarations:
-            if isinstance(decl, FunctionDecl) and decl.name == call.func_name:
-                args = [self._eval_value(arg, incoming_text, variables) for arg in call.args]
-                self._execute_block(decl.body, incoming_text, responses,
-                                    dict(zip(decl.params, args)), is_reply=is_reply)
-                return
+        fn = next(d for d in self.program.declarations if isinstance(d, FunctionDecl) and d.name == call.func_name)
+        args = [self._eval_value(arg, incoming_text, variables) for arg in call.args]
+        if self.depth >= 64:
+            raise RuntimeError("Превышена глубина вызовов")
+        self.depth += 1
+        try:
+            frame = dict(zip(fn.params, args))
+            for name in fn.params[len(args):]:
+                frame[name] = self._eval_value(fn.defaults[name], incoming_text, frame)
+            return self._invoke(fn.body, incoming_text, responses, frame, is_reply=is_reply)
+        finally:
+            self.depth -= 1
 
     def _execute_block(self, block, incoming_text: str, responses: list[str], variables=None, *, is_reply=False) -> None:
         if variables is None:
             variables = {}
         for stmt in block.statements:
             self._tick()
+            if isinstance(stmt, ReturnStmt):
+                raise _Return(self._eval_value(stmt.value, incoming_text, variables) if stmt.value else None)
             if isinstance(stmt, LoopControl):
                 raise _Flow(stmt.action)
             if isinstance(stmt, LoopStmt):
@@ -200,8 +226,6 @@ class MockRunner:
                     for name in stmt.names:
                         variables.pop(name, None)
                     variables.update(saved)
-            elif isinstance(stmt, ExprStmt) and isinstance(stmt.expr, FunctionCallExpr):
-                self.call_function(stmt.expr, incoming_text, variables, responses, is_reply=is_reply)
             elif isinstance(stmt, LogStmt):
                 level = "ERROR" if stmt.is_error else "LOG"
                 self.output(f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}")
@@ -304,6 +328,8 @@ class MockRunner:
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "random":
             low, high = (self._eval_value(arg, incoming_text, variables) for arg in expr.args)
             return random.randint(low, high)
+        if isinstance(expr, FunctionCallExpr):
+            return self.call_function(expr, incoming_text, variables, self.responses, is_reply=self.is_reply)
         if isinstance(expr, MemberAccessExpr):
             if expr.is_time_now:
                 return int(time.time())

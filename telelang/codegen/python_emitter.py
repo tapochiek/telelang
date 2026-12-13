@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, local
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, signature, defaults
 from telelang.parser.ast_nodes import (
     ApiDecl,
     AskStmt,
@@ -405,18 +405,20 @@ class PythonEmitter:
         return lines
 
     def _emit_user_function(self, fn: FunctionDecl) -> list[str]:
-        param_list = list(map(local, fn.params)) + ["_msg_target=None", "_user=None"]
+        param_list = signature(fn) + ["_msg_target=None", "_user=None"]
         params_str = ", ".join(param_list)
 
         lines = [
+            "@_core_guard",
             f"async def {fn.name}({params_str}):",
             "    user = _user if _user is not None else (_CtxUser(_msg_target.from_user) if _msg_target else _CtxUser(None))",
-            "    if user.id > 0:",
+            "    if _user is None and user.id > 0:",
             "        user.coins = await _get_user_db(user.id, 'coins', 0)",
             "    message = _CtxMsg(_msg_target) if _msg_target else _CtxMsg(None)",
             "    chat = _CtxChat(_msg_target.chat) if _msg_target else _CtxChat(None)",
         ]
 
+        lines.extend(defaults(fn, self._emit_expression))
         body_lines = self._emit_block(fn.body, indent=4)
         if not body_lines:
             body_lines = ["    pass"]

@@ -167,6 +167,10 @@ class SemanticAnalyzer:
                 reject("Зарезервированное имя функции.")
             if isinstance(node, FunctionCallExpr) and node.func_name not in self.functions and node.func_name not in ("range", "random", "url", "webapp", "t"):
                 reject(f"Неизвестная функция {node.func_name}.")
+            if isinstance(node, FunctionCallExpr) and node.func_name in self.functions:
+                fn = self.functions[node.func_name]
+                if not len(fn.params) - len(fn.defaults) <= len(node.args) <= len(fn.params):
+                    reject(f"Неверное число аргументов функции {fn.name}.")
             if isinstance(node, MemberAccessExpr):
                 if node.member.startswith("_"):
                     reject("Закрытые свойства недоступны.")

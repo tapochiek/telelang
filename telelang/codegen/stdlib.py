@@ -21,6 +21,8 @@ def binding(owner, name):
 
 def emit_statement(stmt, owner, pad):
     emit = owner._emit_expression
+    if isinstance(stmt, nodes.ReturnStmt):
+        return [pad + ("return " + emit(stmt.value) if stmt.value else "return")]
     if isinstance(stmt, nodes.LoopControl):
         return [pad + stmt.action]
     if isinstance(stmt, nodes.LoopStmt):
@@ -49,12 +51,24 @@ def emit_statement(stmt, owner, pad):
     return None
 
 
+def signature(fn):
+    return [local(name) + ("=_missing" if name in fn.defaults else "") for name in fn.params]
+
+
+def defaults(fn, emit):
+    for name, value in fn.defaults.items():
+        yield f"    if {local(name)} is _missing:"
+        yield f"        {local(name)} = {emit(value)}"
+
+
 def emit_std(expr, owner):
     emit = owner._emit_expression
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "range":
         return "_range(" + ", ".join(map(emit, expr.args)) + ")"
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "random":
         return f"_tl_randint({emit(expr.args[0])}, {emit(expr.args[1])})"
+    if isinstance(expr, nodes.NullLiteral):
+        return "None"
     if isinstance(expr, nodes.StringLiteral):
         if not expr.parts:
             return repr(expr.value)

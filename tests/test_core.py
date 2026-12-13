@@ -15,7 +15,7 @@ from telelang.errors import TeleLangError
 from telelang.testing.mock_engine import MockRunner
 
 
-def handler(code, name="_handle_on_message_0"):
+def handler(code, name="_handle_on_message_0", imports=None):
     tree = ast.parse(code)
     compile(tree, "generated", "exec")
     selected = []
@@ -25,21 +25,23 @@ def handler(code, name="_handle_on_message_0"):
                 selected.append(node)
         elif isinstance(node, ast.ClassDef) or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if node.name.startswith(("_Ctx", "_core", "_Core")) or isinstance(node, ast.FunctionDef) or not node.name.startswith("_") or node.name == name:
-                node.decorator_list.clear()
+                if node.name == name:
+                    node.decorator_list.clear()
                 selected.append(node)
         elif isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "").startswith("_"):
             selected.append(node)
     scope = {"_get_user_db": AsyncMock(return_value=0)}
+    scope.update(imports or {})
     exec(compile(ast.Module(body=selected, type_ignores=[]), "<test>", "exec",
                  flags=__future__.annotations.compiler_flag), scope)
-    return scope[name]
+    return scope[name] if name else scope
 
 
-def run(code, text, name="_handle_on_message_0"):
+def run(code, text, name="_handle_on_message_0", imports=None):
     reply = AsyncMock()
     event = SimpleNamespace(text=text, raw_text=text, message_id=1, id=1, photo=None, chat=None,
                             from_user=None, answer=reply, respond=reply, get_sender=AsyncMock(return_value=None))
-    asyncio.run(handler(code, name)(event))
+    asyncio.run(handler(code, name, imports)(event))
     return [call.args[0] for call in reply.await_args_list]
 
 
@@ -153,3 +155,48 @@ class CoreTests(unittest.TestCase):
 
     def test_contextual_keywords(self):
         self.compare("let break = 2 let continue = 4 break += continue send break", ["6"])
+
+    def test_recursion(self):
+        self.compare("""
+        send twice(fact(5)) send greet("я") send greet("я","пока")
+        return
+        send "нет"
+        """, ["240", "привет я", "пока я"], """
+        function fact(n) { if n <= 1 { return 1 } return n * fact(n-1) }
+        function twice(n) { return n+n }
+        function greet(who, word = "привет") { return "{word} {who}" }
+        """)
+
+    def test_return_from_loop(self):
+        self.compare("""
+        let a = pick([3,4]) send a.first send a.values[1]
+        if pick([]) == null { send "empty" }
+        if empty() == null { send "ok" }
+        """, ["3","4","empty","ok"], """
+        function pick(a) { for i in a { return {first:i,values:a} } return null }
+        function empty() {}
+        """)
+
+    def test_defaults_are_fresh(self):
+        self.compare("send add().length send add().length", ["1","1"],
+                     "function add(a=[]) { a.append(1) return a }")
+
+    def test_invalid_calls(self):
+        for args in ("", "1,2,3"):
+            with self.assertRaises(TeleLangError):
+                TeleCompiler.compile_source('bot "X" function f(x,y=1){} on message { f('+args+') }')
+        with self.assertRaisesRegex(RuntimeError,"глубина"):
+            run(TeleCompiler.compile_source('bot "X" function f(){return f()} on message { f() }')[1], "")
+
+    def test_import_return(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"main.tl"
+            path.write_text('bot "A" import "util.tl" as u on message { send u.calc() }')
+            (path.parent/"util.tl").write_text("function inc(n) { return n+1 } function calc(n=2) { return inc(n) }")
+            self.assertEqual(MockRunner(path).handle_input("x"), ["3"])
+            self.assertEqual(run(TeleCompiler.compile_file(path)[1],"x"), ["3"])
+            out = ProjectEmitter(path,path.parent/"build").emit_project()
+            base = (out / "core.py").read_text() + "\n"
+            package = handler(base + (out / "tele_packages.py").read_text(), None)
+            code = base + (out / "main.py").read_text()
+            self.assertEqual(run(code, "x", imports={"u_calc": package["u_calc"]}), ["3"])
