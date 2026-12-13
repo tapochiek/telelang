@@ -218,3 +218,22 @@ class CoreTests(unittest.TestCase):
     def test_modulo_types(self):
         with self.assertRaises(TypeError):
             run(TeleCompiler.compile_source('bot "X" on message { send "x" % 2 }')[1],"")
+
+    def test_conversion(self):
+        self.compare("""
+        send number(" -12 ") send float("2") send int(-1.9)
+        send string(bool("False")) send list("ёж")[1] send int("x",42)
+        send number("Infinity",0) send string(null) send type(1) send type(true)
+        """, ["-12","2.0","-1","false","ж","42","0","null","integer","boolean"])
+
+    def test_predicates(self):
+        self.compare("""
+        if is_number("-2.5e2") and is_integer("+4") and not is_integer(false) and is_boolean(true) {
+            if is_string("") and is_dict({}) and is_list([]) and is_null(null) { send "ok" }
+        }
+        """,["ok"])
+
+    def test_invalid_numbers(self):
+        for value in ('"NaN"', '"inf"', '""', 'null','true','"1e999"'):
+            with self.assertRaises(ValueError):
+                run(TeleCompiler.compile_source('bot "X" on message { send number('+value+') }')[1],"")

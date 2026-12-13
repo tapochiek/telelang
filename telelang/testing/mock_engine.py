@@ -297,6 +297,8 @@ class MockRunner:
         def ev(x):
             return self._eval_value(x, incoming_text, variables)
 
+        if isinstance(expr, FunctionCallExpr) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
+            return core._convert(expr.func_name, *map(ev,expr.args))
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "range":
             return core._range(*map(ev, expr.args))
         if isinstance(expr, DictLiteral):
