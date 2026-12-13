@@ -104,3 +104,15 @@ on message {
     finally { log "Готово" }
 }
 ```
+
+## Работа с JSON
+
+json.parse(text[, default]) разбирает данные, json.is_valid(text) проверяет их. json.stringify(value[, pretty]) пишет Unicode, при true форматирует с отступом в два пробела. Ошибка JsonError возникает при неверном формате, нечисловых константах, циклах и превышении лимитов — 1 МиБ UTF-8, 64 уровня, до 100 000 элементов на коллекцию. Внешний API с типом ответа application/json использует тот же разбор.
+
+```telelang
+bot "Действие"
+on webapp_data {
+    try { send json.parse(webapp_data).action }
+    catch e { send "Ошибка данных" }
+}
+```

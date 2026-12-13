@@ -123,6 +123,9 @@ def emit_std(expr, owner):
             key = f"_tl_builtin.slice({key}, {end})"
         return f"_index({emit(expr.target)}, {key})"
     if isinstance(expr, nodes.MethodExpr):
+        if isinstance(expr.target, nodes.Identifier) and expr.target.name in core._SPACES:
+            args = [repr(expr.target.name), repr(expr.name), *map(emit, expr.args)]
+            return "_standard(" + ", ".join(args) + ")"
         args = [emit(expr.target), repr(expr.name), *map(emit, expr.args)]
         return "_method(" + ", ".join(args) + ")"
     if isinstance(expr, nodes.MemberAccessExpr):

@@ -14,6 +14,7 @@ from telelang.codegen.stdlib import STD_IMPORTS
 from telelang.compiler import TeleCompiler
 from telelang.errors import SourceSpan
 from telelang.parser.ast_nodes import (
+    ApiDecl,
     BotDecl,
     ConfigDecl,
     FunctionDecl,
@@ -40,6 +41,7 @@ class ProjectEmitter:
             self.project_name,
         ) = TeleCompiler.load_project(self.target_path)
 
+        self.clients = ["_call_api_" + d.name for d in self.merged_prog.declarations if isinstance(d,ApiDecl)]
         self.has_webapp_data = any(
             isinstance(decl, OnMessageDecl) and decl.webapp_data for decl in self.merged_prog.declarations
         )
@@ -157,6 +159,7 @@ class ProjectEmitter:
         lines = [
             "# -*- coding: utf-8 -*-",
             "# Сгенерировано компилятором TeleLang (Ядро проекта)",
+            *STD_IMPORTS,
             "import os",
             "import sys",
             "from pathlib import Path",
@@ -296,6 +299,8 @@ class ProjectEmitter:
             "",
         ]
 
+        if self.clients:
+            lines.append("from core import " + ", ".join(self.clients))
         if module_name != "tele_packages" and self.package_functions:
             lines.append("from tele_packages import " + ", ".join(self.package_functions))
         if has_router:
@@ -399,6 +404,8 @@ class ProjectEmitter:
             "",
         ]
 
+        if self.clients:
+            lines.append("from core import " + ", ".join(self.clients))
         if self.package_functions:
             lines.append("from tele_packages import " + ", ".join(self.package_functions))
 

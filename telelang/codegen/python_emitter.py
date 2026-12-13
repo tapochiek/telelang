@@ -351,12 +351,14 @@ class PythonEmitter:
             f"        url = {api.url!r}",
             f"        headers = {headers_repr}",
             "        async with session.get(url, params=params, headers=headers) as resp:",
-            "            try:",
-            "                data = await resp.json()",
-            "                return data",
-            "            except Exception:",
-            "                text = await resp.text()",
-            "                return _DotDict({'text': text})",
+            "            resp.raise_for_status()",
+            "            payload = bytearray()",
+            "            async for chunk in resp.content.iter_chunked(65536):",
+            "                payload.extend(chunk)",
+            "                if len(payload) > _MAX_TEXT: raise ValueError('Ответ слишком велик')",
+            "            text = payload.decode(resp.charset or 'utf-8')",
+            "            if 'json' in resp.content_type: return _json_parse(text)",
+            "            return {'text': text}",
         ]
         return lines
 
