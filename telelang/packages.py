@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import hashlib
 import io
 import json
@@ -27,10 +28,16 @@ REF = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
 SHA = re.compile("[a-f0-9]{40}")
 
 
+def _reserved(part):
+    if hasattr(os.path, "isreserved"):
+        return os.path.isreserved(part)
+    return Path(part).is_reserved() if hasattr(Path, "is_reserved") else False
+
+
 def _name(value: str) -> str:
     if not REPO.fullmatch(value) or value.endswith(".") or ".." in value:
         raise TeleLangError("Ожидается GitHub-пакет в формате owner/repository.")
-    if any(Path(p).is_reserved() for p in value.split("/")):
+    if any(_reserved(p) for p in value.split("/")):
         raise TeleLangError("Зарезервированное имя пакета.")
     return value.lower()
 
@@ -106,7 +113,7 @@ def _unpack(data: bytes, dest: Path) -> None:
                 kind = stat.S_IFMT(item.external_attr >> 16)
                 prefix = prefix or parts[0]
                 if (parts[0] != prefix or len(parts) > 32 or len(path) > 512
-                        or any(p in ("", ".", "..") or p.endswith((" ", ".")) or Path(p).is_reserved()
+                        or any(p in ("", ".", "..") or p.endswith((" ", ".")) or _reserved(p)
                                for p in parts)
                         or any(c in path for c in ("\\", ":", "\0"))
                         or kind not in (0, stat.S_IFREG, stat.S_IFDIR)

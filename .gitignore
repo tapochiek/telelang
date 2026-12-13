@@ -19,3 +19,7 @@ build/
 *.session-journal
 *.log
 .DS_Store
+.ruff_cache/
+*.whl
+.uv-cache/
+htmlcov/
