@@ -1,19 +1,17 @@
-"r""Тестовый движок (Mock Engine / Dry-Run) для команды tele test."""
+"""Тестовый движок (Mock Engine / Dry-Run) для команды tele test."""
 
 from __future__ import annotations
-import os
 import operator
 import random
 import time
-import sys
 from pathlib import Path
-from typing import Any, Optional
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
     BinaryExpr,
     CommandDecl,
     ExprStmt,
     FunctionDecl,
+    LogStmt,
     IfStmt,
     FunctionCallExpr,
     Identifier,
@@ -39,10 +37,12 @@ from telelang.parser.ast_nodes import (
 class MockRunner:
     """Локальный эмулятор Telegram-бота для интерактивного тестирования в терминале."""
 
-    def __init__(self, file_path: str | Path):
+    def __init__(self, file_path: str | Path, *, confined=False, output=print):
         self.file_path = Path(file_path).resolve()
         self.compiler = TeleCompiler()
-        self.program, _ = self.compiler.compile_file(self.file_path)
+        self.program, self.resolver, *_ = self.compiler.load_project(self.file_path, confined=confined)
+        self.output = output
+        self.buttons = []
         self.user_name = "Тестер"
         self.user_id = 99999999
         self.user_username = "test_user"
@@ -83,6 +83,7 @@ class MockRunner:
                 self.handle_input(user_input)
 
     def handle_webapp_data(self, data: str) -> list[str]:
+        self.buttons.clear()
         responses = []
         for decl in self.program.declarations:
             if isinstance(decl, OnMessageDecl) and decl.webapp_data:
@@ -91,6 +92,7 @@ class MockRunner:
         return responses
 
     def handle_input(self, text: str, *, is_reply: bool = False) -> list[str]:
+        self.buttons.clear()
         responses = []
         matched = False
 
@@ -110,8 +112,21 @@ class MockRunner:
                     break
 
         if not matched:
-            print("Bot > (no handler)")
+            self.output("Bot > (no handler)")
 
+        return responses
+
+    def press(self, index: int) -> list[str]:
+        if not 0 <= index < len(self.buttons):
+            raise ValueError("Кнопка недоступна")
+        button, text, variables = self.buttons[index]
+        target = button.target
+        responses = []
+        if isinstance(target, FunctionCallExpr) and target.func_name in ("url", "webapp"):
+            self.output(f"{target.func_name}: {self._eval_value(target.args[0], text, variables)}")
+        elif isinstance(target, FunctionCallExpr):
+            self.buttons.clear()
+            self.call_function(target, text, variables, responses)
         return responses
 
     def call_function(self, call, incoming_text, variables, responses, *, is_reply=False):
@@ -128,22 +143,25 @@ class MockRunner:
         for stmt in block.statements:
             if isinstance(stmt, ExprStmt) and isinstance(stmt.expr, FunctionCallExpr):
                 self.call_function(stmt.expr, incoming_text, variables, responses, is_reply=is_reply)
+            elif isinstance(stmt, LogStmt):
+                level = "ERROR" if stmt.is_error else "LOG"
+                self.output(f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}")
             elif isinstance(stmt, DeleteMessageStmt):
-                print("Bot > [удалено текущее сообщение]")
+                self.output("Bot > [удалено текущее сообщение]")
             elif isinstance(stmt, BanUserStmt):
-                print(f"Bot > [бан пользователя {self.user_id}]")
+                self.output(f"Bot > [бан пользователя {self.user_id}]")
             elif isinstance(stmt, MuteUserStmt):
-                print(f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]")
+                self.output(f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]")
             elif isinstance(stmt, KickUserStmt):
-                print(f"Bot > [кик пользователя {self.user_id}]")
+                self.output(f"Bot > [кик пользователя {self.user_id}]")
             elif isinstance(stmt, PinMessageStmt):
                 if not stmt.reply:
-                    print("Bot > [закреплено текущее сообщение]")
+                    self.output("Bot > [закреплено текущее сообщение]")
                 elif is_reply:
-                    print("Bot > [закреплено исходное сообщение]")
+                    self.output("Bot > [закреплено исходное сообщение]")
             elif isinstance(stmt, SendStmt):
                 msg = str(self._eval_value(stmt.message, incoming_text, variables))
-                print(f"Bot > {msg}")
+                self.output(f"Bot > {msg}")
                 responses.append(msg)
 
             elif isinstance(stmt, VariableAssignStmt):
@@ -156,32 +174,33 @@ class MockRunner:
                     self._execute_block(branch, incoming_text, responses, variables, is_reply=is_reply)
 
             elif isinstance(stmt, ButtonsBlock):
-                print("       [ Клавиатура: ]")
+                self.output("       [ Клавиатура: ]")
                 for btn in stmt.buttons:
+                    self.buttons.append((btn, incoming_text, variables.copy()))
                     emoji = f"{btn.icon_emoji} " if btn.icon_emoji else ""
                     suffix = f" (Mini App: {btn.target.args[0].value})" if btn.is_webapp else ""
-                    print(f"       🔘 [{emoji}{btn.label}]{suffix}")
+                    self.output(f"       🔘 [{emoji}{btn.label}]{suffix}")
 
             elif isinstance(stmt, SendMediaStmt):
-                print(f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}")
+                self.output(f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}")
 
             elif isinstance(stmt, SendPollStmt):
                 q = getattr(stmt.question, "value", str(stmt.question))
-                print(f"🤖 Бот > 📊 [Опрос] {q}")
+                self.output(f"🤖 Бот > 📊 [Опрос] {q}")
 
             elif isinstance(stmt, SendChecklistStmt):
                 t = getattr(stmt.title, "value", str(stmt.title))
-                print(f"🤖 Бот > 📋 [Чек-лист: {t}]")
+                self.output(f"🤖 Бот > 📋 [Чек-лист: {t}]")
                 for task in stmt.tasks:
-                    print(f"         ⬜ {task}")
+                    self.output(f"         ⬜ {task}")
 
             elif isinstance(stmt, SendRichStmt):
-                print("🤖 Бот > 📄 [Rich Message]")
+                self.output("🤖 Бот > 📄 [Rich Message]")
                 for blk in stmt.blocks:
-                    print(f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}")
+                    self.output(f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}")
 
             elif isinstance(stmt, ReactStmt):
-                print("🤖 Бот > 👍 Поставил реакцию на сообщение")
+                self.output("🤖 Бот > 👍 Поставил реакцию на сообщение")
 
     def _eval_value(self, expr, incoming_text: str, variables: dict):
         if isinstance(expr, BinaryExpr):

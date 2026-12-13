@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TeleLang · Панель разработки</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar">
+  <strong class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M7 11h22l-4 5h-6l-6 12-4-3 5-9H7z"/></svg>TeleLang</strong>
+  <nav><button id="chatTab" aria-pressed="true">Эмулятор</button><button id="dbTab" aria-pressed="false">База данных</button></nav>
+  <button id="theme" title="Переключить тему" aria-label="Переключить тему">◐</button>
+</div></header>
+<main>
+  <div class="title"><div><small id="project">Проект</small><h1 id="bot">TeleLang</h1></div>
+    <button id="reload" title="Скомпилировать заново">↻ Пересобрать</button>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <div id="studio">
+    <section class="chat">
+      <h2>Чат <span class="status" id="status">Подключение</span><button id="clear">Очистить</button></h2>
+      <div id="history" aria-live="polite">
+        <div id="welcome">
+          <svg viewBox="0 0 72 72" aria-hidden="true"><path d="M9 31 62 11 46 61 32 46 22 52 23 40Z"/><path d="M23 40 62 11 32 46Z"/></svg>
+          <h3>Начните диалог</h3><p>Выберите команду или отправьте сообщение.<br>Эмулятор работает без подключения к Telegram.</p>
+        </div>
+      </div>
+      <div id="buttons"></div>
+      <div id="commands"></div>
+      <form id="send">
+        <select id="mode" aria-label="Тип события"><option value="message">Текст</option><option value="reply">Ответ</option><option value="webapp">WebApp</option></select>
+        <input id="text" maxlength="4096" autocomplete="off" aria-label="Сообщение" placeholder="Сообщение или команда…" required>
+        <button class="primary" title="Отправить" aria-label="Отправить">↑</button>
+      </form>
+    </section>
+    <aside>
+      <section class="details"><h2>Проект</h2><dl id="info"></dl>
+        <details><summary>Исходные файлы</summary><ul id="modules"></ul></details>
+      </section>
+      <section class="logs"><h2>Журнал <span class="status">Live</span><button id="copy">Копировать</button></h2><div id="log" role="log"></div></section>
+    </aside>
+  </div>
+  <section id="database" hidden>
+    <h2>SQLite <span class="status">Только чтение</span></h2>
+    <p id="noData" hidden>База database/bot.db отсутствует или в ней пока нет таблиц.</p>
+    <div id="records">
+      <form id="filters">
+        <select id="table" aria-label="Таблица"></select>
+        <select id="column" aria-label="Столбец"></select>
+        <input type="search" id="query" autocomplete="off" maxlength="256" placeholder="Поиск записей…" aria-label="Поиск">
+        <button class="primary">Найти</button>
+      </form>
+      <details><summary>Структура таблицы</summary><ul id="schema"></ul></details>
+      <div class="scroll"><table><thead id="fields"></thead><tbody id="rows"></tbody></table></div>
+      <footer><span id="total"></span><button id="prev">← Назад</button><button id="next">Далее →</button></footer>
+    </div>
+  </section>
+</main>
+</body>
+</html>

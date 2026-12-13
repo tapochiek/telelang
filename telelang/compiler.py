@@ -20,7 +20,8 @@ from telelang.semantic.analyzer import SemanticAnalyzer
 class ModuleResolver:
     """Разрешает зависимости и импорты файлов .tl и директорий с обнаружением циклов."""
 
-    def __init__(self):
+    def __init__(self, *, confined: bool = False):
+        self.confined = confined
         self.loaded_files: dict[Path, Program] = {}
         self.file_programs: dict[Path, Program] = {}
         self.resolved_files: list[Path] = []
@@ -36,6 +37,9 @@ class ModuleResolver:
         return self._load_file(entry)
 
     def _load_file(self, file_path: Path) -> Program:
+        if self.confined and (not file_path.is_relative_to(self.root) or file_path.suffix != ".tl"
+                              or not file_path.is_file()):
+            raise TeleLangError("Разрешены только файлы .tl внутри проекта.")
         if file_path in self.call_stack:
             chain = " -> ".join([p.name for p in self.call_stack]) + f" -> {file_path.name}"
             raise TeleLangSemanticError(
@@ -72,6 +76,8 @@ class ModuleResolver:
             if isinstance(decl, ImportDecl):
                 package_import = decl.path.startswith("pkg:")
                 target = package_path(self.root, decl.path) if package_import else file_path.parent / decl.path
+                if self.confined and not target.resolve().is_relative_to(self.root):
+                    raise TeleLangError("Импорт за пределами проекта запрещён.")
                 if not target.exists() and target.suffix != ".tl":
                     target = target.with_suffix(".tl")
                 boundary = None
@@ -82,6 +88,8 @@ class ModuleResolver:
                 elif target.resolve().is_relative_to(self.cache):
                     raise TeleLangError("Используйте импорт pkg:owner/repository.")
                 imported_path = target.resolve()
+                if self.confined and not imported_path.is_relative_to(self.root):
+                    raise TeleLangError("Импорт за пределами проекта запрещён.")
                 if boundary and not imported_path.is_relative_to(boundary):
                     raise TeleLangError("Импорт за пределами пакета запрещён.")
                 if not imported_path.exists():
@@ -119,7 +127,7 @@ class ProjectLoader:
     ENTRYPOINT_NAMES = ["main.tl", "bot.tl", "app.tl"]
 
     @classmethod
-    def resolve_target(cls, target_path: str | Path) -> tuple[Path, Path, str]:
+    def resolve_target(cls, target_path: str | Path, *, confined: bool = False) -> tuple[Path, Path, str]:
         """
         Разрешает путь к цели (файл или директория).
         Возвращает кортеж: (entrypoint_file, project_root_dir, project_name)
@@ -135,10 +143,10 @@ class ProjectLoader:
             project_name = project_dir.name if project_dir.name not in (".", "") else project_dir.resolve().name
             for name in cls.ENTRYPOINT_NAMES:
                 candidate = project_dir / name
-                if candidate.is_file():
+                if candidate.is_file() and not (confined and candidate.is_symlink()):
                     return candidate, project_dir, project_name
             # Поиск любого .tl файла в корне с bot или userbot
-            tl_files = sorted(list(project_dir.glob("*.tl")))
+            tl_files = sorted(p for p in project_dir.glob("*.tl") if not confined or (not p.is_symlink() and p.is_file()))
             for candidate in tl_files:
                 try:
                     content = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -189,13 +197,13 @@ class TeleCompiler:
         return program, python_code
 
     @classmethod
-    def load_project(cls, target_path: str | Path) -> tuple[Program, ModuleResolver, Path, Path, str]:
+    def load_project(cls, target_path: str | Path, *, confined: bool = False) -> tuple[Program, ModuleResolver, Path, Path, str]:
         """
         Загружает проект из файла или директории.
         Возвращает: (merged_program, resolver, entrypoint_path, project_dir, project_name)
         """
-        entrypoint, project_dir, project_name = ProjectLoader.resolve_target(target_path)
-        resolver = ModuleResolver()
+        entrypoint, project_dir, project_name = ProjectLoader.resolve_target(target_path, confined=confined)
+        resolver = ModuleResolver(confined=confined)
         program = resolver.resolve(entrypoint)
         analyzer = SemanticAnalyzer(source_code=entrypoint.read_text(encoding="utf-8"), file_path=str(entrypoint))
         analyzer.analyze(program, is_entrypoint=True)

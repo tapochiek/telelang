@@ -15,3 +15,6 @@ dependencies = [
 
 [project.scripts]
 tele = "telelang.cli.main:main"
+
+[tool.setuptools.package-data]
+"telelang.ui" = ["*.html", "*.css", "*.js"]
