@@ -3,7 +3,7 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, local
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, signature, defaults
 from telelang.parser.ast_nodes import (
     BinaryExpr,
     Block,
@@ -125,15 +125,17 @@ class TelethonEmitter:
         return "\n".join(lines)
 
     def _emit_function(self, fn: FunctionDecl) -> list[str]:
-        param_list = ["_event"] + list(map(local, fn.params))
+        param_list = ["_event"] + signature(fn)
         params_str = ", ".join(param_list)
 
         lines = [
+            "@_core_guard",
             f"async def {fn.name}({params_str}):",
             "    sender = await _event.get_sender() if _event else None",
             "    user = _CtxUser(sender)",
             "    message = _CtxMsg(_event)",
         ]
+        lines.extend(defaults(fn, self._emit_expression))
         body = self._emit_block(fn.body, indent=4)
         lines.extend(body if body else ["    pass"])
         return lines

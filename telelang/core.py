@@ -90,3 +90,22 @@ def _range(*args):
     if len(args) == 3 and not args[2]:
         raise ValueError("Шаг range не может быть нулём")
     return range(*args)
+
+
+from contextvars import ContextVar as _ContextVar
+
+_depth = _ContextVar("depth", default=0)
+_missing = object()
+
+
+def _core_guard(fn):
+    async def invoke(*args, **kwargs):
+        depth = _depth.get()
+        if depth >= 64:
+            raise RuntimeError("Превышена глубина вызовов")
+        token = _depth.set(depth + 1)
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _depth.reset(token)
+    return invoke

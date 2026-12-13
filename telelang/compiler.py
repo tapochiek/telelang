@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 from pathlib import Path
+from dataclasses import replace
 from typing import Optional
 from telelang.codegen.python_emitter import PythonEmitter
 from telelang.errors import SourceSpan, TeleLangError, TeleLangSemanticError
 from telelang.lexer.lexer import Lexer
 from telelang.parser.ast_nodes import (
+    ASTNode, FunctionCallExpr, MethodExpr, Identifier,
     Declaration,
     FunctionDecl,
     ImportDecl,
@@ -15,6 +17,23 @@ from telelang.parser.ast_nodes import (
 from telelang.parser.parser import Parser
 from telelang.packages import CACHE, package_path
 from telelang.semantic.analyzer import SemanticAnalyzer
+
+
+def _resolve_calls(node, names, aliases):
+    """Перенос обращений к символам при импорте, без изменения кэшированного AST."""
+    if isinstance(node, ASTNode):
+        node = replace(node, **{k: _resolve_calls(v, names, aliases) for k,v in vars(node).items()})
+        if isinstance(node, FunctionDecl) and node.name in names:
+            return replace(node, name=names[node.name])
+        if isinstance(node, FunctionCallExpr) and node.func_name in names:
+            return replace(node, func_name=names[node.func_name])
+        if isinstance(node, MethodExpr) and isinstance(node.target, Identifier) and node.target.name in aliases:
+            return FunctionCallExpr(node.span, node.target.name + "_" + node.name, node.args)
+    elif isinstance(node, list):
+        return [_resolve_calls(n, names, aliases) for n in node]
+    elif isinstance(node, dict):
+        return {k: _resolve_calls(v, names, aliases) for k,v in node.items()}
+    return node
 
 
 class ModuleResolver:
@@ -65,6 +84,9 @@ class ModuleResolver:
         parser = Parser(tokens=tokens, source_code=source_code, file_path=str(file_path))
         program = parser.parse()
 
+        aliases = {d.alias for d in program.declarations if isinstance(d, ImportDecl) and d.alias}
+        if aliases:
+            program = _resolve_calls(program, {}, aliases)
         self.file_programs[file_path] = program
         if file_path not in self.resolved_files:
             self.resolved_files.append(file_path)
@@ -105,10 +127,10 @@ class ModuleResolver:
                     if boundary and child in self.loaded_files and not decl.alias:
                         continue
                     imported = self._load_file(child.resolve())
+                    if decl.alias:
+                        names = {d.name: decl.alias + "_" + d.name for d in imported.declarations if isinstance(d, FunctionDecl)}
+                        imported = _resolve_calls(imported, names, set())
                     for item in imported.declarations:
-                        if decl.alias and isinstance(item, FunctionDecl):
-                            item = FunctionDecl(name=f"{decl.alias}_{item.name}", body=item.body,
-                                                params=item.params, span=item.span)
                         merged_declarations.append(item)
                         if package_import and not file_path.is_relative_to(self.cache):
                             self.package_declarations.append(item)

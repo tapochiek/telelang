@@ -312,6 +312,7 @@ class FunctionDecl(Declaration):
     name: str
     body: Block
     params: list[str] = field(default_factory=list)
+    defaults: dict[str, Expr] = field(default_factory=dict)
 
 
 # ==========================================
@@ -493,3 +494,13 @@ class LoopStmt(Stmt):
 @dataclass(frozen=True)
 class LoopControl(Stmt):
     action: str
+
+
+@dataclass(frozen=True)
+class ReturnStmt(Stmt):
+    value: Expr | None
+
+
+@dataclass(frozen=True)
+class NullLiteral(Expr):
+    value: None = None

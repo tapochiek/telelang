@@ -60,6 +60,15 @@ class ProjectEmitter:
         # Токен бота
         token_val = self._extract_token()
 
+        if is_userbot:
+            from telelang.telegram.userbot_backend.emitter import TelethonEmitter
+            code = TelethonEmitter(self.merged_prog).emit()
+            (self.output_dir / "main.py").write_text("from dotenv import load_dotenv\nload_dotenv()\n" + code, encoding="utf-8")
+            self._emit_requirements(True)
+            self._emit_dotenv(token_val)
+            self._emit_readme(bot_name)
+            return self.output_dir
+
         # 1. Генерация core.py (общий контекст, FSM состояния, слой базы данных)
         self._emit_core_module()
 
@@ -67,11 +76,15 @@ class ProjectEmitter:
         package_routers: dict[str, list[str]] = {}  # folder_name -> [module_name, ...]
         toplevel_routers: list[str] = []
 
-        if self.resolver.package_declarations:
+        imported = [d for d in self.merged_prog.declarations if isinstance(d, FunctionDecl)
+                    and d.span.file_path != str(self.entrypoint)]
+        self.package_functions = [d.name for d in imported]
+        shared = imported + [d for d in self.resolver.package_declarations if not isinstance(d, FunctionDecl)]
+        if shared:
             from telelang.errors import TeleLangError
             if (self.project_dir / "tele_packages.tl").exists() or (self.project_dir / "tele_packages").exists():
                 raise TeleLangError("Имя tele_packages занято модулем зависимостей.")
-            packages = Program(declarations=self.resolver.package_declarations, span=self.merged_prog.span)
+            packages = Program(declarations=shared, span=self.merged_prog.span)
             if self._emit_child_module(packages, self.output_dir / "tele_packages.py", "tele_packages"):
                 toplevel_routers.append("tele_packages")
 
@@ -80,6 +93,10 @@ class ProjectEmitter:
                 continue
 
             rel_path = file_path.relative_to(self.project_dir)
+            import keyword
+            if not all(part.isidentifier() and not keyword.iskeyword(part) for part in rel_path.with_suffix("").parts):
+                from telelang.errors import TeleLangError
+                raise TeleLangError("Для сборки выберите допустимое имя модуля.")
             target_py = self.output_dir / rel_path.with_suffix(".py")
             target_py.parent.mkdir(parents=True, exist_ok=True)
 
@@ -143,6 +160,7 @@ class ProjectEmitter:
             "import os",
             "import sys",
             "from pathlib import Path",
+            "import asyncio",
             "import aiosqlite",
             "import aiohttp",
             "from aiogram.fsm.state import State, StatesGroup",
@@ -260,11 +278,12 @@ class ProjectEmitter:
 
         lines = [
             "# -*- coding: utf-8 -*-",
-            f"# Сгенерировано компилятором TeleLang: модуль '{module_name}'",
+            f"# Сгенерировано компилятором TeleLang: модуль {module_name!r}",
             *STD_IMPORTS,
             "import os",
             "import sys",
             "from pathlib import Path",
+            "import asyncio",
             "import aiosqlite",
             "import logging",
             "logger = logging.getLogger(__name__)",

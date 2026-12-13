@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    ReturnStmt, NullLiteral,
     LoopControl,
     LoopStmt,
     DictLiteral,
@@ -342,18 +343,22 @@ class Parser:
             raise TeleLangSyntaxError("Имя random занято стандартной функцией.", name_tok.span, self.source)
         self._expect(TokenType.LPAREN, "Ожидалась открывающая скобка '(' после имени функции.")
 
-        params: list[str] = []
-        if self._current().type != TokenType.RPAREN:
-            p_tok = self._expect(TokenType.IDENTIFIER, "Ожидалось имя параметра функции.")
-            params.append(p_tok.value)
-            while self._match(TokenType.COMMA):
-                p_tok = self._expect(TokenType.IDENTIFIER, "Ожидалось имя параметра функции после запятой.")
-                params.append(p_tok.value)
+        params = []
+        defaults = {}
+        while self._current().type != TokenType.RPAREN:
+            p = self._expect(TokenType.IDENTIFIER, "Ожидалось имя параметра функции.")
+            params.append(p.value)
+            if self._match(TokenType.EQUALS):
+                defaults[p.value] = self._parse_expression()
+            elif defaults:
+                raise TeleLangSyntaxError("Обязательные параметры указывают первыми.", p.span, self.source)
+            if not self._match(TokenType.COMMA):
+                break
 
         self._expect(TokenType.RPAREN, "Ожидалась закрывающая скобка ')' после списка параметров.")
         body = self._parse_block()
         span = SourceSpan(fn_tok.span.line, fn_tok.span.column, len(name_tok.value) + 9, self.file_path)
-        return FunctionDecl(name=name_tok.value, body=body, params=params, span=span)
+        return FunctionDecl(name=name_tok.value, body=body, params=params, defaults=defaults, span=span)
 
     def _parse_state_decl(self) -> StateDecl:
         state_tok = self._expect(TokenType.STATE, "Ожидалось ключевое слово 'state'.")
@@ -615,6 +620,10 @@ class Parser:
         tok = self._current()
 
         target = self._peek()
+        if tok.value == "return" and target.type not in (TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS, TokenType.DOT):
+            self.pos += 1
+            bare = target.type == TokenType.RBRACE or target.span.line > tok.span.line
+            return ReturnStmt(tok.span, None if bare else self._parse_expression())
         if tok.value in ("break", "continue") and target.type not in (
             TokenType.LPAREN, TokenType.DOT, TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS, TokenType.LBRACKET
         ):
@@ -1101,6 +1110,8 @@ class Parser:
             self.pos += 1
             return NumberLiteral(value=tok.value, span=tok.span)
 
+        if self._match(TokenType.NULL):
+            return NullLiteral(tok.span)
         if tok.type == TokenType.TRUE:
             self.pos += 1
             return BooleanLiteral(value=True, span=tok.span)
