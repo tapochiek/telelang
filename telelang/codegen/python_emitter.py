@@ -297,7 +297,7 @@ class PythonEmitter:
 
     def _emit_database_layer(self) -> list[str]:
         lines = [
-            "DB_PATH = Path('database/bot.db')",
+            "DB_PATH = Path(__file__).resolve().parent / 'database' / 'bot.db'",
             "async def _init_database():",
             "    DB_PATH.parent.mkdir(parents=True, exist_ok=True)",
             "    async with aiosqlite.connect(DB_PATH) as db:",
@@ -310,7 +310,8 @@ class PythonEmitter:
                     sql_type = "REAL DEFAULT 0" if f_type == "number" else "TEXT DEFAULT ''"
                     col_defs.append(f"{f_name} {sql_type}")
                 cols_str = ", ".join(col_defs)
-                lines.append(f"        await db.execute('CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})')")
+                sql = f"CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})"
+                lines.append(f"        await db.execute({sql!r})")
         else:
             lines.append("        await db.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, coins REAL DEFAULT 0, name TEXT DEFAULT \\'\\')')")
 
@@ -367,6 +368,7 @@ class PythonEmitter:
             "        _msg_target = event if isinstance(event, types.Message) else getattr(event, 'message', None)",
             "        user = _CtxUser(event.from_user)",
             "        chat = _CtxChat(_msg_target.chat if _msg_target else None)",
+            "        message = _CtxMsg(_msg_target)",
             "        _start_time = time.perf_counter()",
         ]
         if before_hooks:
@@ -394,6 +396,7 @@ class PythonEmitter:
             "async def _handle_global_error(event: types.ErrorEvent):",
             "    error = event.exception",
             "    _msg_target = event.update.message if event.update else None",
+            "    message = _CtxMsg(_msg_target)",
             "    user = _CtxUser(_msg_target.from_user if _msg_target else None)",
         ]
         body = self._emit_block(hook.body, indent=4)
@@ -853,6 +856,8 @@ class PythonEmitter:
 
         if isinstance(expr, FunctionCallExpr):
             args_codes = [self._emit_expression(a) for a in expr.args]
+            if expr.func_name == "t" and self.locales:
+                return f"t({', '.join(args_codes)})"
             all_args = args_codes + ["_msg_target=_msg_target", "_user=user"]
             return f"await {expr.func_name}({', '.join(all_args)})"
 

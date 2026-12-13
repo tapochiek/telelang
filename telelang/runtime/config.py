@@ -63,7 +63,7 @@ class ConfigResolver:
         import re
         if not re.match(r"^\d+:[A-Za-z0-9_-]+$", token):
             raise TeleLangConfigError(
-                message=f"Некорректный формат токена Telegram-бота: '{token}'.",
+                message="Некорректный формат токена Telegram-бота.",
                 hint="Токен бота имеет вид '123456789:ABCdefGHIjklMNOpqrsTUVwxyz' (выдаётся @BotFather).",
             )
         return token

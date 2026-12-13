@@ -1,8 +1,8 @@
-# ⚡ TeleLang — Полная документация языка и CLI
+# TeleLang 0.2.0
 
 **TeleLang** — предметно-ориентированный язык программирования (DSL) для разработки полнофункциональных Telegram-ботов (на базе `aiogram 3.x`) и юзерботов (на базе `Telethon` MTProto).
 
-Код на TeleLang компилируется в чистый, идиоматичный и асинхронный Python. Вам не нужно вручную регистрировать роутеры, настраивать диспетчеры, FSM и зависимости — всё компилируется и работает автоматически.
+Компилятор переводит файлы .tl в асинхронный Python. Для разработки доступны локальный эмулятор, просмотр SQLite и установка модулей из GitHub. [Изменения в версии 0.2.0](CHANGELOG.md).
 
 ---
 
@@ -46,11 +46,11 @@
    - [Закреп сообщения по ответу](#pin-reply)
    - [Кнопка Mini App](#кнопка-mini-app)
    - [Данные из Mini App](#on-webapp_data)
-   - [`send to`](#send-to)
+   - [`send_to`](#send_to)
    - [`broadcast`](#broadcast)
    - [`buttons` (Inline кнопки и URL)](#buttons-inline-кнопки-и-url)
    - [`ask` и `save`](#ask-и-save)
-   - [`react` и `remove reaction`](#react-и-remove-reaction)
+   - [`react` и `remove_reaction`](#react-и-remove_reaction)
    - [`send poll` и `send quiz`](#send-poll-и-send-quiz)
    - [`send checklist`](#send-checklist)
    - [`send rich`](#send-rich)
@@ -70,16 +70,16 @@
 
 ## 1. Быстрый старт за 1 минуту
 
-### Установка:
+### Установка
+Требуется Python 3.10 или новее. В активном виртуальном окружении выполните следующие команды.
 ```bash
-git clone --branch dev https://github.com/tapochiek/telelang.git
+git clone https://github.com/tapochiek/telelang.git
 cd telelang
 pip install -e .
 ```
 
-### Первый бот (`bot.tl`):
+### Первый бот (`bot.tl`)
 ```telelang
-token = "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
 bot "MyFirstBot"
 
 command "/start" {
@@ -95,7 +95,9 @@ function show_info() {
 }
 ```
 
-### Запуск:
+### Запуск
+Для проверки без Telegram выполните `tele ui bot.tl` или `tele test bot.tl`. Для реального запуска создайте рядом с файлом бота `.env` со строкой `BOT_TOKEN=...` и подставьте токен от @BotFather. Не добавляйте .env в Git.
+
 ```bash
 tele dev bot.tl
 ```
@@ -159,10 +161,13 @@ token = "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
 ### `bot`
 Объявляет имя и режим работы бота (polling или webhook):
 ```telelang
-// Стандартный режим polling
+# Стандартный режим polling
 bot "ShopBot"
+```
 
-// Режим Webhook
+Вместо polling можно выбрать webhook.
+```telelang
+# Режим Webhook
 bot "WebhookBot" {
     mode = "webhook"
     webhook_url = "https://example.com/webhook"
@@ -183,20 +188,18 @@ userbot "WorkerUserbot" {
 ### `command`
 Регистрирует команду бота с опциональной проверкой прав:
 ```telelang
-// Обычная команда
+# Обычная команда
 command "/start" {
     send "Привет, {user.name}!"
 }
 
-// Доступна только админу (BOT_ADMIN_ID в .env)
-command "/admin" {
-    only admin
+# Доступна только админу (BOT_ADMIN_ID в .env)
+command "/admin" only admin {
     send "Секретная панель."
 }
 
-// Доступна только роли
-command "/ban" {
-    only role:moderator
+# Доступна только роли
+command "/ban" only role "moderator" {
     send "Панель модератора."
 }
 ```
@@ -232,7 +235,7 @@ database users {
     city: text
 }
 ```
-Поля автоматически связываются с объектом `user`:
+Для баланса пользователя доступно поле `user.coins`.
 ```telelang
 user.coins += 50
 send "Ваш баланс: {user.coins} монет."
@@ -251,9 +254,8 @@ state wait_city {
 Объявляет роли пользователей в проекте:
 ```telelang
 roles {
-    admin: [all]
-    moderator: [kick, ban, mute]
-    support: [tickets]
+    moderator: ["kick", "ban", "mute"]
+    support: ["tickets"]
 }
 ```
 
@@ -261,16 +263,12 @@ roles {
 Объявляет клиент внешнего REST API:
 ```telelang
 api weather {
-    base_url = "https://api.weather.com/v1"
-    method = "GET"
-    headers = {
-        "Authorization": "Bearer TOKEN"
-    }
+    url = "https://api.open-meteo.com/v1/forecast"
 }
 
 command "/weather" {
-    let res = call api weather(city = "Moscow")
-    send "Температура: {res.temp}°C"
+    result = call weather with { latitude: "55.75", longitude: "37.62", current_weather: "true" }
+    send "Температура: {result.current_weather.temperature}°C"
 }
 ```
 
@@ -305,20 +303,20 @@ every 1 hours {
 antispam {
     limit = 5
     per = 10s
-    action = "warn"  // "warn" предупреждает, "ignore" молча отбрасывает
+    action = "warn"  # "warn" предупреждает, "ignore" молча отбрасывает
 }
 ```
 
 ### `locales`
-Встроенная мультиязычность (i18n):
+Словарь переводов с выбором языка через второй аргумент t. По умолчанию используется ru.
 ```telelang
 locales {
     ru {
-        welcome = "Привет, {user.name}!"
+        welcome = "Привет!"
         shop = "Магазин"
     }
     en {
-        welcome = "Hello, {user.name}!"
+        welcome = "Hello!"
         shop = "Shop"
     }
 }
@@ -332,22 +330,18 @@ command "/start" {
 Обработка инлайн-запросов (когда бота вызывают через `@botname запрос`):
 ```telelang
 inline_query {
-    result "Приветствие" {
-        content = "Привет от TeleLang!"
-    }
-    result "Справка" {
-        content = "Используйте команды /start и /menu"
-    }
+    result article("Приветствие", "Привет от TeleLang!")
+    result article("Справка", "Используйте команды /start и /menu")
 }
 ```
 
 ### `import`
 Импорт отдельных файлов и целых папок:
 ```telelang
-// Импорт файла
+# Импорт файла
 import "services/db.tl" as db
 
-// Импорт всех .tl файлов из директории (Auto-discovery)
+# Импорт всех .tl файлов из директории (Auto-discovery)
 import "commands/"
 import "handlers/"
 ```
@@ -402,7 +396,7 @@ on_payment {
 Заявки на вступление в закрытый канал:
 ```telelang
 on_join_request {
-    send "Ваша заявка принята!"
+    approve
 }
 ```
 
@@ -415,7 +409,7 @@ on_poll_answer {
 ```
 
 ### `on_checklist_task_done`
-Отметка выполнения пункта в интерактивном чек-листе:
+Парсер принимает объявление события. В текущем генераторе Python обработчик этого события не регистрируется.
 ```telelang
 on_checklist_task_done {
     send "Отличная работа, пункт выполнен!"
@@ -426,11 +420,13 @@ on_checklist_task_done {
 
 ## 6. Инструкции и действия (Statements)
 
+Фрагменты с отдельными действиями помещайте внутрь обработчика `command` или `on message`.
+
 ### `send`, `send photo`, `video_note`, `document`
 Отправка текста и медиа:
 ```telelang
 send "Текстовое сообщение"
-send photo "assets/logo.png" with "Подпись к фото"
+send photo "assets/logo.png" { caption = "Подпись к фото" }
 send video_note "assets/circle.mp4"
 send document "assets/report.pdf"
 ```
@@ -511,10 +507,10 @@ command "/pin" {
 }
 ```
 
-### `send to`
+### `send_to`
 Отправка сообщения в конкретный чат по ID:
 ```telelang
-send to 123456789 "Персональное уведомление"
+send_to 123456789 "Персональное уведомление"
 ```
 
 ### `broadcast`
@@ -574,11 +570,11 @@ state step_name {
 }
 ```
 
-### `react` и `remove reaction`
+### `react` и `remove_reaction`
 Эмодзи-реакции на сообщения:
 ```telelang
 react message with "👍"
-remove reaction from message
+remove_reaction message
 ```
 
 ### `send poll` и `send quiz`
@@ -586,7 +582,6 @@ remove reaction from message
 ```telelang
 send poll "Ваш любимый язык?" {
     options = ["TeleLang", "Python", "Go"]
-    is_anonymous = true
 }
 
 send quiz "Сколько бит в байте?" {
@@ -596,10 +591,15 @@ send quiz "Сколько бит в байте?" {
 ```
 
 ### `send checklist`
-Интерактивный список дел с кнопками выполнения:
+Требуется business_connection_id в конфигурации бота. В текущей версии генератор выводит задачи текстом с символами ⬜.
 ```telelang
-send checklist "План запуска:" {
-    tasks = ["Настроить бота", "Загрузить базу", "Запустить в Docker"]
+bot "Tasks" { business_connection_id = "your-connection" }
+command "/tasks" {
+    send checklist "План запуска:" {
+        task "Настроить бота"
+        task "Загрузить базу"
+        task "Запустить в Docker"
+    }
 }
 ```
 
@@ -625,7 +625,7 @@ send_invoice {
 ```
 
 ### `stream reply from ai`
-Потоковая генерация ответа от ИИ с эффектом печатания:
+После получения полного ответа бот показывает его по частям, редактируя сообщение.
 ```telelang
 stream reply from ai openai "Объясни квантовую физику простыми словами"
 ```
@@ -664,14 +664,14 @@ log "Пользователь {user.name} нажал кнопку."
 | `user.username` | `string` | Юзернейм пользователя без `@` |
 | `user.language` | `string` | Языковой код клиента (например, `ru`, `en`) |
 | `user.is_premium`| `bool` | Наличие Telegram Premium |
-| `user.<поле_бд>` | `number/text` | Любое поле, объявленное в таблице `database` |
+| `user.<поле_бд>` | `number/text` | Поле для сохранения через `save`. При загрузке пользователя автоматически читается `coins` |
 | `message.text` | `string` | Текст входящего сообщения |
 | `message.id` | `int` | ID сообщения в чате |
 | `message.photo`| `bool` | Содержит ли сообщение фотографию |
 | `chat.id` | `int` | ID чата |
 | `chat.type` | `string` | Тип чата (`private`, `group`, `supergroup`, `channel`) |
 
-Операторы условий: `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `not`.  
+Операторы условий: `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`.
 Интерполяция строк: `"Привет, {user.name}! Твой баланс: {user.coins}"`.
 
 ### Стандартные выражения
@@ -726,7 +726,7 @@ tele build mybot/
 - `requirements.txt` (`aiogram>=3.0.0`, `aiosqlite`, `python-dotenv`).
 - `README.md`.
 
-Запуск без установленного TeleLang:
+В каталог сборки записывается локальный `.env` с токеном. Не публикуйте этот файл. Запуск без установленного TeleLang:
 ```bash
 cd mybot_py
 pip install -r requirements.txt

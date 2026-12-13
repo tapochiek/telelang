@@ -76,6 +76,10 @@ services:
 .gitignore
 .env
 .env.*
+**/.env
+**/.env.*
+**/*.session*
+**/*.db*
 database/
 sessions/
 .tele-stage-*/

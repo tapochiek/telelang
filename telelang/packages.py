@@ -232,6 +232,8 @@ def manage(root: Path, command: str, spec: str | None = None) -> None:
     for name in (CACHE, MANIFEST, LOCK):
         if (root / name).is_symlink():
             raise TeleLangError(f"Символьная ссылка вместо {name}.")
+    original = {name: (root / name).read_bytes() if (root / name).exists() else None
+                for name in (MANIFEST, LOCK)}
     lock = _read_lock(root)
     installed = _installed(root, lock)
     if command == "list":
@@ -268,6 +270,12 @@ def manage(root: Path, command: str, spec: str | None = None) -> None:
         for name, data in [(MANIFEST, doc), (LOCK, dict(version=1, packages=result))]:
             (stage / name).write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
                                       encoding="utf-8")
+        for name, contents in original.items():
+            path = root / name
+            if path.is_symlink() or (path.read_bytes() if path.exists() else None) != contents:
+                raise TeleLangError(f"{name} изменён во время установки. Повторите команду.")
+        if (root / CACHE).is_symlink() or _installed(root, lock) != installed:
+            raise TeleLangError("Дерево зависимостей изменено во время установки.")
         _publish(root, stage)
     print(f"[OK] Установлено пакетов: {len(result)}.")
 

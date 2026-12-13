@@ -253,9 +253,8 @@ class SemanticAnalyzer:
             if isinstance(decl.value, str):
                 if not re.match(r"^\d+:[A-Za-z0-9_-]+$", decl.value):
                     raise TeleLangSemanticError(
-                        f"Некорректный формат токена Telegram-бота: '{decl.value}'.",
+                        "Некорректный формат токена Telegram-бота.",
                         span=decl.span,
-                        source_code=self.source,
                         hint="Токен бота имеет вид '123456789:ABCdefGHIjklMNOpqrsTUVwxyz' (выдаётся @BotFather).",
                     )
         self.configs[decl.key] = decl.value

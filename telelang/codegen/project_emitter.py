@@ -6,8 +6,6 @@ requirements.txt, main.py и README.md.
 """
 
 from __future__ import annotations
-import os
-import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -17,14 +15,11 @@ from telelang.compiler import TeleCompiler
 from telelang.errors import SourceSpan
 from telelang.parser.ast_nodes import (
     BotDecl,
-    CommandDecl,
-    DatabaseDecl,
+    ConfigDecl,
     FunctionDecl,
     OnMessageDecl,
     Program,
-    StateDecl,
     UserbotDecl,
-    VariableAssignStmt,
 )
 
 
@@ -103,7 +98,7 @@ class ProjectEmitter:
         self._emit_package_inits(package_routers)
 
         # 4. Генерация main.py
-        self._emit_main_module(bot_name, token_val, package_routers, toplevel_routers, is_userbot)
+        self._emit_main_module(bot_name, package_routers, toplevel_routers, is_userbot)
 
         # 5. Генерация requirements.txt
         self._emit_requirements(is_userbot)
@@ -118,12 +113,11 @@ class ProjectEmitter:
 
     def _extract_token(self) -> str:
         """Извлекает токен бота из AST или .env."""
-        # 1. Проверка явного присваивания token = "..." в коде
         for decl in self.merged_prog.declarations:
-            if isinstance(decl, VariableAssignStmt) and decl.var_name == "token":
-                from telelang.parser.ast_nodes import StringLiteral
-                if isinstance(decl.value, StringLiteral):
-                    return decl.value.value
+            if isinstance(decl, ConfigDecl) and decl.key == "token":
+                return str(decl.value)
+            if isinstance(decl, BotDecl) and decl.config.get("token"):
+                return str(decl.config["token"])
 
         # 2. Проверка .env файла в исходном проекте
         env_file = self.project_dir / ".env"
@@ -135,7 +129,7 @@ class ProjectEmitter:
             except Exception:
                 pass
 
-        return "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+        return ""
 
     def _emit_core_module(self) -> None:
         """Генерирует core.py со служебными классами контекста, FSM и SQLite."""
@@ -150,6 +144,7 @@ class ProjectEmitter:
             "import sys",
             "from pathlib import Path",
             "import aiosqlite",
+            "import aiohttp",
             "from aiogram.fsm.state import State, StatesGroup",
             "",
             "# Определение путей базы данных",
@@ -214,7 +209,8 @@ class ProjectEmitter:
                     sql_type = "REAL DEFAULT 0" if f_type == "number" else "TEXT DEFAULT ''"
                     col_defs.append(f"{f_name} {sql_type}")
                 cols_str = ", ".join(col_defs)
-                lines.append(f"        await db.execute('CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})')")
+                sql = f"CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})"
+                lines.append(f"        await db.execute({sql!r})")
         else:
             lines.append("        await db.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, coins REAL DEFAULT 0, name TEXT DEFAULT \\'\\')')")
         lines.extend([
@@ -270,6 +266,8 @@ class ProjectEmitter:
             "import sys",
             "from pathlib import Path",
             "import aiosqlite",
+            "import logging",
+            "logger = logging.getLogger(__name__)",
             "from aiogram import Router, types, F",
             "from aiogram.filters import Command",
             "from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile",
@@ -347,7 +345,6 @@ class ProjectEmitter:
     def _emit_main_module(
         self,
         bot_name: str,
-        token_val: str,
         package_routers: dict[str, list[str]],
         toplevel_routers: list[str],
         is_userbot: bool,
@@ -399,7 +396,7 @@ class ProjectEmitter:
             "# Загрузка переменных окружения из .env",
             "load_dotenv()",
             "",
-            f"TOKEN = os.environ.get('BOT_TOKEN', {token_val!r})",
+            "TOKEN = os.environ.get('BOT_TOKEN', '')",
             "",
             "logging.basicConfig(level=logging.INFO, format='%(asctime)s - [%(levelname)s] - %(name)s - %(message)s')",
             f"logger = logging.getLogger({bot_name!r})",
@@ -470,7 +467,9 @@ class ProjectEmitter:
         env_file = self.output_dir / ".env"
         if not env_file.exists():
             content = f"BOT_TOKEN={token_val}\nBOT_ADMIN_ID=0\n"
-            env_file.write_text(content, encoding="utf-8")
+            with env_file.open("x", encoding="utf-8") as stream:
+                env_file.chmod(0o600)
+                stream.write(content)
 
     def _emit_readme(self, bot_name: str) -> None:
         """Генерирует документацию README.md для автономного проекта."""

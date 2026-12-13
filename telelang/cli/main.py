@@ -22,7 +22,7 @@ from telelang.compiler import TeleCompiler
 from telelang.errors import TeleLangError
 from telelang.runtime.runner import BotRunner
 
-__version__ = "0.1.0-mvp"
+from telelang import __version__
 
 
 def create_arg_parser() -> argparse.ArgumentParser:
@@ -308,8 +308,7 @@ def handle_init(project_name: str) -> int:
     if not bot_tl.exists():
         bot_tl.write_text(
             f'# TeleLang Bot Project\n\n'
-            f'token = "YOUR_BOT_TOKEN_HERE"\n\n'
-            f'bot "{project_name}"\n\n'
+            f'bot "{root.name}"\n\n'
             f'command "/start" {{\n'
             f'    send "Привет, {{user.name}}! Бот успешно запущен."\n'
             f'}}\n',

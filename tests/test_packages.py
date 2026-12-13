@@ -162,6 +162,26 @@ class PackageTests(unittest.TestCase):
             manage(self.root, "uninstall", "org/demo")
         self.assertEqual(user_file.read_text(), "local")
 
+    def test_concurrent_manifest_edit_survives(self):
+        def download(url):
+            (self.root / MANIFEST).write_text("edited")
+            return self.download(url)
+
+        self.http.side_effect = download
+        with self.assertRaisesRegex(TeleLangError, "изменён"):
+            self.install()
+        self.assertEqual((self.root / MANIFEST).read_text(), "edited")
+        self.assertFalse(self.package.exists())
+
+    def test_dev_detects_add_and_remove(self):
+        watcher = DevWatcher(self.root)
+        self.assertFalse(watcher.check_for_changes())
+        self.install()
+        self.assertTrue(watcher.check_for_changes())
+        self.assertFalse(watcher.check_for_changes())
+        manage(self.root, "uninstall", "org/demo")
+        self.assertTrue(watcher.check_for_changes())
+
     def test_refuses_symlink(self):
         (self.root / MANIFEST).symlink_to(self.bot)
         with self.assertRaises(TeleLangError):

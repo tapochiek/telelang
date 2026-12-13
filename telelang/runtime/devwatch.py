@@ -1,7 +1,6 @@
 """Модуль горячей перезагрузки (Hot-Reload) для tele dev."""
 
 from __future__ import annotations
-import os
 import subprocess
 import sys
 import time
@@ -20,7 +19,7 @@ class DevWatcher:
         self.file_path = self.entrypoint
         self.cli_token = cli_token
         self.process: Optional[subprocess.Popen] = None
-        self._last_mtimes: dict[Path, float] = {}
+        self._last_mtimes: dict[Path, int] | None = None
 
     def get_tracked_files(self) -> list[Path]:
         """Возвращает список всех .tl и .env файлов в директории проекта рекурсивно."""
@@ -29,7 +28,7 @@ class DevWatcher:
             tracked.append(self.entrypoint)
 
         for p in self.watch_dir.rglob("*.tl"):
-            if p not in tracked:
+            if p != self.entrypoint and not p.relative_to(self.watch_dir).parts[0].startswith(".tele-stage-"):
                 tracked.append(p)
 
         lock = self.watch_dir / "tele.lock"
@@ -43,20 +42,14 @@ class DevWatcher:
 
     def check_for_changes(self) -> bool:
         """Проверяет, изменился ли хотя бы один отслеживаемый файл."""
-        files = self.get_tracked_files()
-        changed = False
-
-        for f in files:
+        current = {}
+        for path in self.get_tracked_files():
             try:
-                mtime = f.stat().st_mtime
-                if f not in self._last_mtimes:
-                    self._last_mtimes[f] = mtime
-                elif mtime > self._last_mtimes[f]:
-                    self._last_mtimes[f] = mtime
-                    changed = True
+                current[path] = path.stat().st_mtime_ns
             except OSError:
-                pass
-
+                continue
+        changed = self._last_mtimes is not None and self._last_mtimes != current
+        self._last_mtimes = current
         return changed
 
     def start_bot_process(self) -> None:
