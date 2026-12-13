@@ -488,3 +488,8 @@ class LoopStmt(Stmt):
     names: list[str]
     expression: Expr
     body: Block
+
+
+@dataclass(frozen=True)
+class LoopControl(Stmt):
+    action: str

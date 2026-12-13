@@ -21,6 +21,8 @@ def binding(owner, name):
 
 def emit_statement(stmt, owner, pad):
     emit = owner._emit_expression
+    if isinstance(stmt, nodes.LoopControl):
+        return [pad + stmt.action]
     if isinstance(stmt, nodes.LoopStmt):
         value = emit(stmt.expression)
         previous = getattr(owner, "bindings", {})

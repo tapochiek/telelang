@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    LoopControl,
     LoopStmt,
     DictLiteral,
     ListLiteral, AugAssignStmt,
@@ -39,6 +40,10 @@ from telelang.parser.ast_nodes import (
     SendRichStmt,
     ReactStmt,
 )
+
+
+class _Flow(BaseException):
+    """Служебный переход через вложенные блоки, неподвластный catch."""
 
 
 class MockRunner:
@@ -166,15 +171,21 @@ class MockRunner:
             variables = {}
         for stmt in block.statements:
             self._tick()
+            if isinstance(stmt, LoopControl):
+                raise _Flow(stmt.action)
             if isinstance(stmt, LoopStmt):
                 def evaluate():
                     return self._eval_value(stmt.expression, incoming_text, variables)
                 def body():
                     self._tick()
-                    self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
+                    try:
+                        self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
+                    except _Flow as signal:
+                        return signal.args[0] == "break"
                 if not stmt.names:
                     while evaluate():
-                        body()
+                        if body():
+                            break
                     continue
                 saved = {k: variables[k] for k in stmt.names if k in variables}
                 try:
@@ -183,7 +194,8 @@ class MockRunner:
                             variables[stmt.names[0]] = item
                         else:
                             variables[stmt.names[0]], variables[stmt.names[1]] = item
-                        body()
+                        if body():
+                            break
                 finally:
                     for name in stmt.names:
                         variables.pop(name, None)

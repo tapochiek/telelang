@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    LoopControl,
     LoopStmt,
     DictLiteral,
     UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
@@ -614,6 +615,11 @@ class Parser:
         tok = self._current()
 
         target = self._peek()
+        if tok.value in ("break", "continue") and target.type not in (
+            TokenType.LPAREN, TokenType.DOT, TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS, TokenType.LBRACKET
+        ):
+            self.pos += 1
+            return LoopControl(tok.span, tok.value)
         if tok.value == "for" and target.type in (TokenType.IDENTIFIER, TokenType.RESULT):
             self.pos += 2
             names = [target.value]

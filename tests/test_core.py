@@ -131,3 +131,25 @@ class CoreTests(unittest.TestCase):
         for expr, error in [("range(1,2,0)", ValueError), ("range(true)", TypeError), ("42", TypeError)]:
             with self.assertRaises(error):
                 run(TeleCompiler.compile_source('bot "A" on message { for i in ' + expr + ' {} }')[1], "")
+
+    def test_nearest_loop(self):
+        self.compare("""
+        for i in range(3) {
+            if i == 1 { continue }
+            let j = 0
+            while true {
+                j += 1
+                if j == 1 { continue }
+                if j == 3 { break }
+                send "{i}:{j}"
+            }
+        }
+        """, ["0:2","2:2"])
+
+    def test_loop_boundary(self):
+        for action in ("break", "continue"):
+            with self.assertRaises(TeleLangError):
+                TeleCompiler.compile_source('bot "X" on message { for i in [1] { f() } } function f() { if true { '+action+' } }')
+
+    def test_contextual_keywords(self):
+        self.compare("let break = 2 let continue = 4 break += continue send break", ["6"])
