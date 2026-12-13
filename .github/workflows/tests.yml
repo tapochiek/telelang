@@ -1,0 +1,35 @@
+name: TeleLang tests
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install . pytest build
+      - run: python -m pip check
+      - run: python -m pytest -q
+      - name: Проверить CLI и автономный Python
+        run: |
+          tele --version
+          tele init "$RUNNER_TEMP/sample"
+          tele check "$RUNNER_TEMP/sample"
+          tele build examples/modular_bot -o "$RUNNER_TEMP/export"
+          python -m compileall -q "$RUNNER_TEMP/export"
+          printf '/start\nexit\n' | tele test "$RUNNER_TEMP/sample"
+      - run: python -m build
