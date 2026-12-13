@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    DictLiteral,
     UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
     ApiDecl,
     AskStmt,
@@ -696,7 +697,7 @@ class Parser:
                     return AugAssignStmt(tok.span, expr, op.value, value)
                 if isinstance(expr, MemberAccessExpr) and isinstance(expr.target, Identifier) and expr.target.name == "user" and op.value != "=":
                     return AugAssignStmt(tok.span, expr, op.value, value)
-                if isinstance(expr, IndexExpr) and not expr.sliced:
+                if isinstance(expr, MemberAccessExpr) or isinstance(expr, IndexExpr) and not expr.sliced:
                     return StoreStmt(tok.span, expr, value, op.value)
                 raise TeleLangSyntaxError("Недопустимая цель присваивания.", tok.span, self.source)
             return ExprStmt(expr=expr, span=expr.span)
@@ -1100,6 +1101,22 @@ class Parser:
         if tok.type == TokenType.URL:
             self.pos += 1
             return Identifier(name="url", span=tok.span)
+
+        if self._match(TokenType.LBRACE):
+            entries = {}
+            while self._current().type != TokenType.RBRACE:
+                key = self._current()
+                if key.type != TokenType.STRING and not str(key.value).isidentifier():
+                    raise TeleLangSyntaxError("Ожидался строковый ключ.", key.span, self.source)
+                self.pos += 1
+                if key.value in entries:
+                    raise TeleLangSyntaxError("Повторяющийся ключ.", key.span, self.source)
+                self._expect(TokenType.COLON, "После ключа требуется ':'.")
+                entries[key.value] = self._parse_expression()
+                if not self._match(TokenType.COMMA):
+                    break
+            self._expect(TokenType.RBRACE, "Ожидалась скобка '}'.")
+            return DictLiteral(tok.span, entries)
 
         if self._match(TokenType.LBRACKET):
             items = []

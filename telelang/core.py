@@ -12,7 +12,18 @@ _LIST_METHODS = {
 }
 
 
+_DICT_METHODS = {
+    "keys": lambda d: list(d), "items": lambda d: [list(pair) for pair in d.items()],
+    "values": lambda d: list(d.values()), "get": dict.get, "has": _operator.contains,
+    "remove": dict.pop, "update": dict.update, "clear": dict.clear, "copy": dict.copy,
+}
+
+
 def _method(value, name, *args):
+    if isinstance(value, dict) and name in _DICT_METHODS:
+        if name == "update" and (len(args) != 1 or not isinstance(args[0], dict)):
+            raise TypeError("update ожидает словарь")
+        return _DICT_METHODS[name](value, *args)
     if isinstance(value, list) and name in _LIST_METHODS:
         if name in ("append", "insert") and len(value) >= _MAX_ITEMS:
             raise ValueError("Слишком длинный список")
@@ -21,6 +32,10 @@ def _method(value, name, *args):
 
 
 def _index(value, key):
+    if isinstance(value, dict) and isinstance(key, str):
+        if key not in value:
+            raise KeyError("Ключ отсутствует")
+        return value[key]
     if not isinstance(value, (list, str)) or type(key) not in (int, slice):
         raise TypeError("Нужна строка или список и целочисленный индекс")
     try:
@@ -30,6 +45,11 @@ def _index(value, key):
 
 
 def _store(value, key, op, item):
+    if isinstance(value, dict) and isinstance(key, str):
+        if key not in value and len(value) >= _MAX_ITEMS:
+            raise ValueError("Слишком много ключей")
+        value[key] = item if op == "=" else _binary(op[0], _index(value, key), item)
+        return
     if not isinstance(value, list) or type(key) is not int:
         raise TypeError("Нужен список и целочисленный индекс")
     old = _index(value, key)

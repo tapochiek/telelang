@@ -18,7 +18,7 @@ def local(name):
 def emit_statement(stmt, emit, pad):
     if isinstance(stmt, nodes.StoreStmt):
         target = stmt.target
-        key = emit(target.index)
+        key = repr(target.member) if isinstance(target, nodes.MemberAccessExpr) else emit(target.index)
         return [f"{pad}_store({emit(target.target)}, {key}, {stmt.op!r}, {emit(stmt.value)})"]
     if isinstance(stmt, nodes.VariableAssignStmt):
         return [f"{pad}{local(stmt.name)} = {emit(stmt.value)}"]
@@ -42,6 +42,8 @@ def emit_std(expr, emit):
         if expr.name in ("user", "chat", "message", "webapp_data", "elapsed_ms"):
             return expr.name
         return local(expr.name)
+    if isinstance(expr, nodes.DictLiteral):
+        return "{" + ", ".join(f"{k!r}: {emit(v)}" for k, v in expr.entries.items()) + "}"
     if isinstance(expr, nodes.ListLiteral):
         return "[" + ", ".join(map(emit, expr.items)) + "]"
     if isinstance(expr, nodes.UnaryExpr):
@@ -65,7 +67,7 @@ def emit_std(expr, emit):
             return f"_tl_builtin.str.{expr.member}({target})"
         if target in ("user", "chat", "message"):
             return f"{target}.{expr.member}"
-        return f"{target}[{expr.member!r}]"
+        return f"_index({target}, {expr.member!r})"
     if isinstance(expr, nodes.BinaryExpr):
         left, right = emit(expr.left), emit(expr.right)
         if expr.op == "contains":

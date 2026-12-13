@@ -476,3 +476,8 @@ def walk(node):
     elif isinstance(node, (list, tuple, dict)):
         for child in node.values() if isinstance(node, dict) else node:
             yield from walk(child)
+
+
+@dataclass(frozen=True)
+class DictLiteral(Expr):
+    entries: dict[str, Expr]

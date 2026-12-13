@@ -353,7 +353,7 @@ class PythonEmitter:
             "        async with session.get(url, params=params, headers=headers) as resp:",
             "            try:",
             "                data = await resp.json()",
-            "                return _DotDict(data)",
+            "                return data",
             "            except Exception:",
             "                text = await resp.text()",
             "                return _DotDict({'text': text})",

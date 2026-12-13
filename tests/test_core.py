@@ -80,3 +80,23 @@ class CoreTests(unittest.TestCase):
         for expr, error in [('[][0]', IndexError), ('[1]["0"]', TypeError), ('1.append(3)', TypeError)]:
             with self.assertRaises(error):
                 run(TeleCompiler.compile_source('bot "A" on message { send ' + expr + ' }')[1], "")
+
+    def test_objects(self):
+        self.compare("""
+        let p = {stats:{level:2}, items:[{name:"a"}], "user-id":5}
+        let k = "user-id" p[k] = 9 p.stats.level += 1
+        p.items[0].name = "b" send "{p.stats.level}/{p.items[0].name}/{p[k]}"
+        send p.items().length send p.get("missing",0)
+        """, ["3/b/9", "3", "0"])
+
+    def test_dictionary_methods(self):
+        self.compare("""
+        let a = {keys:1} let b = a.copy() a.clear()
+        b.update({x:2}) if b.has("x") { send b.keys }
+        send b.keys()[1] send b.values()[0] b.remove("x") send b.length send a.length
+        """, ["1","x","1","1","0"])
+
+    def test_dictionary_errors(self):
+        for expr, error in [('{}.missing', KeyError), ('{}[0]', TypeError), ('{}.update(1)', TypeError)]:
+            with self.assertRaises(error):
+                run(TeleCompiler.compile_source('bot "A" on message { send ' + expr + ' }')[1], "")
