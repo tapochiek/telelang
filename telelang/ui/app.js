@@ -86,6 +86,13 @@ async function send(text, mode, index) {
     const data = await request("send", {text, mode, index});
     if (!data) return;
     error("");
+    const d = data.debug;
+    const rows = entries => entries.map(x => x.name + " · " + x.type + " = " + JSON.stringify(x.value));
+    $("trace").textContent = [
+      d.steps + " инструкций · " + d.ms + " мс",
+      ...d.errors.map(e => e.file + ":" + e.line + " " + e.type + " — " + e.message),
+      "Переменные", ...rows(d.variables), "Результаты функций", ...rows(d.returns)
+    ].join("\\n");
     bubble(text, true);
     data.messages.forEach(msg => bubble(msg));
     $("buttons").replaceChildren(...data.buttons.map(({label, webapp}, i) => {

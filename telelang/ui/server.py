@@ -18,6 +18,7 @@ import webbrowser
 from dotenv import dotenv_values
 
 from telelang.compiler import ProjectLoader
+from telelang import core
 from telelang.errors import TeleLangError
 from telelang.parser.ast_nodes import BotDecl, CommandDecl, ConfigDecl, UserbotDecl
 from telelang.testing.mock_engine import MockRunner
@@ -140,12 +141,31 @@ class Project:
                 else:
                     self.runner.handle_input(text, is_reply=mode == "reply")
             except Exception as exc:
-                message = "Ошибка выполнения: " + type(exc).__name__
+                info = core._error(exc)
+                message = f"Ошибка выполнения {info['file']}:{info['line']} {info['type']} — {info['message']}"
+                if isinstance(exc, ZeroDivisionError):
+                    message += " (ZeroDivisionError)"
                 self.log("Ошибка", message)
                 self.output.append(message)
                 self.runner.buttons.clear()
             keys = [dict(label=b.label, webapp=b.is_webapp) for b, _, _ in self.runner.buttons]
-            return self.redact(dict(messages=self.output, buttons=keys))
+            trace = self.runner.trace
+            def preview(value, depth=0):
+                if depth > 3:
+                    return "…"
+                if isinstance(value, dict):
+                    return {core._redact(k):preview(v, depth+1) for k,v in list(value.items())[:15] if not SECRET.search(k)}
+                if isinstance(value, list):
+                    return [preview(v,depth+1) for v in value[:15]]
+                if isinstance(value, str):
+                    return core._redact(value[:256])
+                return value if value is None or type(value) in (bool, int, float) else "…"
+            def rows(items):
+                return [dict(name=k,type=core._type(v),value=preview(v)) for k,v in list(items)[:50]
+                        if not k.startswith("_") and not SECRET.search(k)]
+            debug = dict(steps=trace["steps"], ms=trace["ms"], errors=trace["errors"],
+                         variables=rows(trace["variables"].items()), returns=rows(trace["returns"]))
+            return self.redact(dict(messages=self.output, buttons=keys, debug=debug))
 
 
 class Handler(BaseHTTPRequestHandler):

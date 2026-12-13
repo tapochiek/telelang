@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    TryStmt, ThrowStmt,
     ReturnStmt, NullLiteral,
     LoopControl,
     LoopStmt,
@@ -620,6 +621,22 @@ class Parser:
         tok = self._current()
 
         target = self._peek()
+        if tok.value == "try" and target.type == TokenType.LBRACE:
+            self.pos += 1
+            body = self._parse_block()
+            if self._current().value != "catch":
+                raise TeleLangSyntaxError("После try нужен catch.", tok.span, self.source)
+            self.pos += 1
+            name = self._expect(TokenType.IDENTIFIER, "Ожидалось имя ошибки.")
+            handler = self._parse_block()
+            cleanup = None
+            if self._current().value == "finally" and self._peek().type == TokenType.LBRACE:
+                self.pos += 1
+                cleanup = self._parse_block()
+            return TryStmt(tok.span, body, name.value, handler, cleanup)
+        if tok.value == "throw" and target.type not in (TokenType.EQUALS, TokenType.DOT, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS):
+            self.pos += 1
+            return ThrowStmt(tok.span, self._parse_expression())
         if tok.value == "return" and target.type not in (TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS, TokenType.DOT):
             self.pos += 1
             bare = target.type == TokenType.RBRACE or target.span.line > tok.span.line

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, signature, defaults
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, mark_location, signature, defaults
 from telelang.parser.ast_nodes import (
     ApiDecl,
     AskStmt,
@@ -394,13 +394,13 @@ class PythonEmitter:
         lines = [
             "@router.error()",
             "async def _handle_global_error(event: types.ErrorEvent):",
-            "    error = event.exception",
+            "    _local_error = _error(event.exception)",
             "    _msg_target = event.update.message if event.update else None",
             "    message = _CtxMsg(_msg_target)",
             "    user = _CtxUser(_msg_target.from_user if _msg_target else None)",
         ]
         body = self._emit_block(hook.body, indent=4)
-        lines.extend(body if body else ["    logger.exception(error)"])
+        lines.extend(body if body else ["    logger.error(_local_error)"])
         lines.append("")
         return lines
 
@@ -552,6 +552,7 @@ class PythonEmitter:
             if isinstance(stmt, ButtonsBlock):
                 continue
 
+            offset = len(lines)
             common = emit_statement(stmt, self, pad)
             if common is not None:
                 lines.extend(common)
@@ -727,23 +728,22 @@ class PythonEmitter:
                 tasks_repr = repr(stmt.tasks)
                 # Деградация чек-листа в красивое текстовое сообщение с чекбоксами [ ]
                 lines.append(f"{pad}_tasks_text = '\\n'.join([f'⬜ {{t}}' for t in {tasks_repr}])")
-                lines.append(f"{pad}await _msg_target.answer(f'📋 <b>{{{title_code}}}</b>\\n\\n{{_tasks_text}}', parse_mode='HTML')")
+                lines.append(f"{pad}await _msg_target.answer('📋 <b>' + str({title_code}) + '</b>\\n\\n' + _tasks_text, parse_mode='HTML')")
 
             elif isinstance(stmt, SendRichStmt):
                 lines.append(f"{pad}_rich_parts = []")
                 for blk in stmt.blocks:
-                    b_type = blk.get("type")
-                    if b_type == "heading":
-                        lines.append(f"{pad}_rich_parts.append(f'<b>{blk.get('text', '')}</b>\\n')")
-                    elif b_type == "paragraph":
-                        lines.append(f"{pad}_rich_parts.append(f'{blk.get('text', '')}\\n')")
-                    elif b_type == "quote":
-                        lines.append(f"{pad}_rich_parts.append(f'<blockquote>{blk.get('text', '')}</blockquote>\\n')")
-                    elif b_type == "table":
-                        rows = blk.get("rows", [])
-                        table_text = "\\n".join([" | ".join(r) for r in rows])
-                        lines.append(f"{pad}_rich_parts.append(f'<pre>{table_text}</pre>\\n')")
+                    kind = blk.get("type")
+                    if kind == "table":
+                        text = "\n".join(" | ".join(row) for row in blk["rows"])
+                    else:
+                        text = blk.get("text", "")
+                    tag = {"heading":"b", "quote":"blockquote", "table":"pre"}.get(kind)
+                    rendered = (f"<{tag}>{text}</{tag}>" if tag else text) + "\n"
+                    lines.append(f"{pad}_rich_parts.append({rendered!r})")
                 lines.append(f"{pad}await _msg_target.answer(''.join(_rich_parts), parse_mode='HTML')")
+
+            mark_location(lines, offset, stmt, pad)
 
         if buttons_block:
             kb_lines = self._emit_keyboard_builder(buttons_block, indent=indent)
@@ -759,6 +759,7 @@ class PythonEmitter:
         caption_code = repr(stmt.options.get("caption", ""))
 
         reply_markup = ""
+
         if buttons_block:
             kb_lines = self._emit_keyboard_builder(buttons_block, indent=indent)
             lines.extend(kb_lines)

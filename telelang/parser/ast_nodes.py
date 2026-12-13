@@ -504,3 +504,16 @@ class ReturnStmt(Stmt):
 @dataclass(frozen=True)
 class NullLiteral(Expr):
     value: None = None
+
+
+@dataclass(frozen=True)
+class TryStmt(Stmt):
+    body: Block
+    name: str
+    handler: Block
+    cleanup: Block | None
+
+
+@dataclass(frozen=True)
+class ThrowStmt(Stmt):
+    value: Expr

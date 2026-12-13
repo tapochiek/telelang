@@ -91,3 +91,16 @@ on message {
     send price * 2
 }
 ```
+
+## Обработка ошибок try / catch
+
+try требует catch с именем ошибки. Необязательный finally выполняется и при выходе через return, break и continue. throw создаёт UserError. Поля ошибки — type, message, file, line. Категории включают TypeError, ValueError, IndexError, KeyError, DivisionByZeroError, NetworkError, DatabaseError и RuntimeError. Внешние ошибки получают обобщённый текст. Отмена asyncio и завершение процесса не перехватываются. Не передавайте секреты в сообщения и throw. В эмуляторе сетевые запросы без тестового ответа вызывают NetworkError.
+
+```telelang
+bot "Деление"
+on message {
+    try { send 10 / number(message.text) }
+    catch error { send "{error.type}, строка {error.line}" }
+    finally { log "Готово" }
+}
+```

@@ -191,3 +191,48 @@ def _convert(name, value, fallback=_missing):
         if fallback is not _missing:
             return fallback
         raise ValueError(f"Невозможно преобразовать значение в {name}") from None
+
+
+import sqlite3 as _sqlite
+import os as _os
+
+
+class _CoreUserError(Exception):
+    pass
+
+
+def _redact(text):
+    text = _re.sub(r"(?i)(?:\d{5,}:[\w-]{10,}|(?:sk-|ghp_)[\w-]{8,}|(?:bearer|password|token|secret|api[_-]?key)\s*[:= ]\s*\S+)", "[скрыто]", text)
+    for key, value in _os.environ.items():
+        if value and _re.search("token|secret|password|key|credential|auth", key, _re.I):
+            text = text.replace(value, "[скрыто]")
+    return text
+
+
+def _locate(exc, file, line):
+    if not hasattr(exc, "_tele_location"):
+        exc._tele_location = (file, line)
+
+
+def _error(exc):
+    file, line = getattr(exc, "_tele_location", ("<код>", 0))
+    kind, message = "RuntimeError", "Ошибка выполнения"
+    if isinstance(exc, _CoreUserError):
+        kind, message = "UserError", _redact(str(exc)[:1024])
+    elif isinstance(exc, ZeroDivisionError):
+        kind, message = "DivisionByZeroError", "Деление на ноль"
+    elif isinstance(exc, _sqlite.Error):
+        kind, message = "DatabaseError", "Ошибка базы данных"
+    elif isinstance(exc, InterruptedError):
+        message = "Превышен лимит инструкций или событие отменено"
+    elif isinstance(exc, OSError) or type(exc).__module__.startswith(("aiohttp", "aiogram.exceptions", "telethon.errors")):
+        kind, message = "NetworkError", "Ошибка запроса"
+    elif isinstance(exc, IndexError):
+        kind, message = "IndexError", "Индекс вне границ последовательности"
+    elif isinstance(exc, KeyError):
+        kind, message = "KeyError", "Ключ отсутствует"
+    elif isinstance(exc, TypeError):
+        kind, message = "TypeError", "Недопустимый тип или число аргументов"
+    elif isinstance(exc, (ValueError, OverflowError)):
+        kind, message = "ValueError", "Недопустимое значение"
+    return dict(type=kind, message=message, line=line, file=file)

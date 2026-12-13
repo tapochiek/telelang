@@ -237,3 +237,36 @@ class CoreTests(unittest.TestCase):
         for value in ('"NaN"', '"inf"', '""', 'null','true','"1e999"'):
             with self.assertRaises(ValueError):
                 run(TeleCompiler.compile_source('bot "X" on message { send number('+value+') }')[1],"")
+
+    def test_try(self):
+        self.compare("""
+        for i in [1,0] {
+            try { send 1/i continue }
+            catch error { send error.type break }
+            finally { send "done" }
+        }
+        send f()
+        """, ["1.0","done","DivisionByZeroError","done","cleanup","42"], """
+        function f() {
+            try { throw "bad" } catch e { return 42 } finally { send "cleanup" }
+        }""")
+
+    def test_nested_error(self):
+        self.compare("""
+        try {
+            try { send [][2] } catch e { send e.type throw "нет" }
+        } catch e { send "{e.type} {e.message}" }
+        """, ["IndexError","UserError нет"])
+
+    def test_trace(self):
+        from telelang.ui.server import Project
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"bot.tl"
+            path.write_text('bot "X" function f(){return 42} on message { let secret = "sensitive" let n = f()\n send 1/0 }')
+            result = Project(path).request("send", {"text":"x"})
+            self.assertNotIn("sensitive",str(result))
+            trace = result["debug"]
+            self.assertEqual(trace["returns"][0]["value"],42)
+            self.assertEqual(trace["variables"][0]["type"],"integer")
+            self.assertEqual(trace["errors"][0]["line"],2)
+            self.assertGreater(trace["steps"],2)
