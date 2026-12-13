@@ -311,11 +311,21 @@ class MockRunner:
         if isinstance(expr, MethodExpr):
             return core._method(ev(expr.target), expr.name, *map(ev, expr.args))
         if isinstance(expr, UnaryExpr):
+            if expr.op == "not":
+                return not ev(expr.value)
             return -ev(expr.value) if expr.op == "-" else +ev(expr.value)
         if isinstance(expr, BinaryExpr):
             left = self._eval_value(expr.left, incoming_text, variables)
-            right = self._eval_value(expr.right, incoming_text, variables)
-            if expr.op in ("+", "*"):
+            if expr.op == "or":
+                return left or ev(expr.right)
+            if expr.op == "and":
+                return left and ev(expr.right)
+            right = ev(expr.right)
+            if expr.op == "in":
+                return left in right
+            if expr.op == "not in":
+                return left not in right
+            if expr.op in ("+", "*", "%"):
                 return core._binary(expr.op, left, right)
             operations = {
                 "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
@@ -343,6 +353,10 @@ class MockRunner:
                 fields = {
                     ("message", "text"): incoming_text,
                     ("user", "id"): self.user_id,
+                    ("user", "coins"): 0, ("user", "language"): "ru",
+                    ("user", "is_premium"): False, ("message", "photo"): False,
+                    ("message", "id"): 1, ("message", "message_id"): 1,
+                    ("chat", "id"): self.user_id, ("chat", "type"): "private",
                     ("user", "username"): self.user_username,
                     ("user", "name"): self.user_name,
                 }

@@ -200,3 +200,21 @@ class CoreTests(unittest.TestCase):
             package = handler(base + (out / "tele_packages.py").read_text(), None)
             code = base + (out / "main.py").read_text()
             self.assertEqual(run(code, "x", imports={"u_calc": package["u_calc"]}), ["3"])
+
+    def test_short_circuit(self):
+        self.compare("""
+        let x = null
+        if x != null and x.length { send "bad" }
+        else if true or 1/0 { send "ok" }
+        if false and nope() or not 1 in [2,3] { send 10%4+2*3 }
+        """, ["ok","8"], 'function nope(){ send "bad" }')
+
+    def test_truth(self):
+        self.compare("""
+        for x in [0,"",[],{},null,false,1] { if x { send x } }
+        if "x" not in {y:1} and ("abc" contains "b" or false) { send "yes" }
+        """, ["1","yes"])
+
+    def test_modulo_types(self):
+        with self.assertRaises(TypeError):
+            run(TeleCompiler.compile_source('bot "X" on message { send "x" % 2 }')[1],"")
