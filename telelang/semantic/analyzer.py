@@ -169,7 +169,7 @@ class SemanticAnalyzer:
                     reject("Закрытые свойства недоступны.")
                 if isinstance(node.target, Identifier) and node.target.name in fields and node.member not in fields[node.target.name]:
                     reject("Неизвестное поле контекста.")
-            if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS:
+            if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS and node.name not in core._DICT_METHODS:
                 reject(f"Неизвестный метод {node.name}.")
             if isinstance(node, Identifier) and node.name.startswith("__"):
                 reject("Внутренние имена недоступны.")

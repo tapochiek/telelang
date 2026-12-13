@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    DictLiteral,
     ListLiteral, AugAssignStmt,
     UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
     BinaryExpr,
@@ -169,7 +170,7 @@ class MockRunner:
 
             elif isinstance(stmt, StoreStmt):
                 ev = lambda x: self._eval_value(x, incoming_text, variables)
-                core._store(ev(stmt.target.target), ev(stmt.target.index), stmt.op, ev(stmt.value))
+                core._store(ev(stmt.target.target), stmt.target.member if isinstance(stmt.target, MemberAccessExpr) else ev(stmt.target.index), stmt.op, ev(stmt.value))
             elif isinstance(stmt, AugAssignStmt) and isinstance(stmt.target, Identifier):
                 name = stmt.target.name
                 variables[name] = core._binary(stmt.op[0], variables[name], self._eval_value(stmt.value, incoming_text, variables))
@@ -217,6 +218,8 @@ class MockRunner:
         def ev(x):
             return self._eval_value(x, incoming_text, variables)
 
+        if isinstance(expr, DictLiteral):
+            return {k: ev(v) for k, v in expr.entries.items()}
         if isinstance(expr, ListLiteral):
             return list(map(ev, expr.items))
         if isinstance(expr, IndexExpr):
@@ -262,6 +265,7 @@ class MockRunner:
                 }
                 if field in fields:
                     return fields[field]
+            return core._index(ev(expr.target), expr.member)
         if not isinstance(expr, StringLiteral):
             return getattr(expr, "value", str(expr))
         if not expr.parts:
