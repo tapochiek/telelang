@@ -361,7 +361,7 @@ class ProjectEmitter:
 
         lines = [
             "# -*- coding: utf-8 -*-",
-            f"# Главная точка входа бота '{bot_name}'",
+            f"# Главная точка входа бота {bot_name!r}",
             "# Сгенерировано компилятором TeleLang",
             "import asyncio",
             "import logging",

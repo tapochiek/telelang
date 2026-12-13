@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, local
 from telelang.parser.ast_nodes import (
     ApiDecl,
     AskStmt,
@@ -405,7 +405,7 @@ class PythonEmitter:
         return lines
 
     def _emit_user_function(self, fn: FunctionDecl) -> list[str]:
-        param_list = list(fn.params) + ["_msg_target=None", "_user=None"]
+        param_list = list(map(local, fn.params)) + ["_msg_target=None", "_user=None"]
         params_str = ", ".join(param_list)
 
         lines = [
@@ -550,7 +550,10 @@ class PythonEmitter:
             if isinstance(stmt, ButtonsBlock):
                 continue
 
-            if isinstance(stmt, DeleteMessageStmt):
+            common = emit_statement(stmt, self._emit_expression, pad)
+            if common is not None:
+                lines.extend(common)
+            elif isinstance(stmt, DeleteMessageStmt):
                 lines.append(f"{pad}await _msg_target.delete()")
             elif isinstance(stmt, BanUserStmt):
                 lines.extend([
@@ -610,6 +613,7 @@ class PythonEmitter:
                     field_name = stmt.target.member
                     val_code = self._emit_expression(stmt.value)
                     lines.append(f"{pad}await _set_user_db(user.id, {field_name!r}, {val_code})")
+                    lines.append(f"{pad}user.{field_name} = await _get_user_db(user.id, {field_name!r})")
                 else:
                     target_code = self._emit_expression(stmt.target)
                     val_code = self._emit_expression(stmt.value)
@@ -631,10 +635,6 @@ class PythonEmitter:
                 msg_code = self._emit_expression(stmt.message)
                 log_fn = "logger.error" if stmt.is_error else "logger.info"
                 lines.append(f"{pad}{log_fn}({msg_code})")
-
-            elif isinstance(stmt, VariableAssignStmt):
-                val_code = self._emit_expression(stmt.value)
-                lines.append(f"{pad}{stmt.name} = {val_code}")
 
             elif isinstance(stmt, IfStmt):
                 cond_code = self._emit_expression(stmt.condition)
@@ -819,36 +819,6 @@ class PythonEmitter:
         std_code = emit_std(expr, self._emit_expression)
         if std_code is not None:
             return std_code
-
-        if isinstance(expr, StringLiteral):
-            val = expr.value
-            if "{" in val and "}" in val:
-                return f'f{val!r}'
-            return repr(val)
-
-        if isinstance(expr, NumberLiteral):
-            return str(expr.value)
-
-        if isinstance(expr, BooleanLiteral):
-            return "True" if expr.value else "False"
-
-        if isinstance(expr, ListLiteral):
-            items_str = ", ".join([self._emit_expression(it) for it in expr.items])
-            return f"[{items_str}]"
-
-        if isinstance(expr, Identifier):
-            return expr.name
-
-        if isinstance(expr, MemberAccessExpr):
-            target_code = self._emit_expression(expr.target)
-            return f"{target_code}.{expr.member}"
-
-        if isinstance(expr, BinaryExpr):
-            left = self._emit_expression(expr.left)
-            right = self._emit_expression(expr.right)
-            if expr.op == "contains":
-                return f"({right} in {left})"
-            return f"({left} {expr.op} {right})"
 
         if isinstance(expr, CallApiExpr):
             params_dict = "{" + ", ".join([f"{k!r}: {self._emit_expression(v)}" for k, v in expr.params.items()]) + "}"

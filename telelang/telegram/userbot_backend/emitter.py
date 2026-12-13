@@ -3,7 +3,7 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
-from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std, emit_statement, local
 from telelang.parser.ast_nodes import (
     BinaryExpr,
     Block,
@@ -125,7 +125,7 @@ class TelethonEmitter:
         return "\n".join(lines)
 
     def _emit_function(self, fn: FunctionDecl) -> list[str]:
-        param_list = ["_event=None"] + fn.params
+        param_list = ["_event"] + list(map(local, fn.params))
         params_str = ", ".join(param_list)
 
         lines = [
@@ -175,7 +175,10 @@ class TelethonEmitter:
         pad = " " * indent
 
         for stmt in block.statements:
-            if isinstance(stmt, DeleteMessageStmt):
+            common = emit_statement(stmt, self._emit_expression, pad)
+            if common is not None:
+                lines.extend(common)
+            elif isinstance(stmt, DeleteMessageStmt):
                 lines.append(f"{pad}await _event.message.delete()")
             elif isinstance(stmt, BanUserStmt):
                 lines.extend([
@@ -208,9 +211,6 @@ class TelethonEmitter:
             elif isinstance(stmt, SendStmt):
                 msg_code = emit_send_text(stmt.message, self._emit_expression)
                 lines.append(f"{pad}await _event.respond({msg_code})")
-            elif isinstance(stmt, VariableAssignStmt):
-                val_code = self._emit_expression(stmt.value)
-                lines.append(f"{pad}{stmt.name} = {val_code}")
             elif isinstance(stmt, IfStmt):
                 cond_code = self._emit_expression(stmt.condition)
                 lines.append(f"{pad}if {cond_code}:")
@@ -230,32 +230,6 @@ class TelethonEmitter:
         std_code = emit_std(expr, self._emit_expression)
         if std_code is not None:
             return std_code
-
-        if isinstance(expr, StringLiteral):
-            val = expr.value
-            if "{" in val and "}" in val:
-                return f'f{val!r}'
-            return repr(val)
-
-        if isinstance(expr, NumberLiteral):
-            return str(expr.value)
-
-        if isinstance(expr, BooleanLiteral):
-            return "True" if expr.value else "False"
-
-        if isinstance(expr, Identifier):
-            return expr.name
-
-        if isinstance(expr, MemberAccessExpr):
-            target_code = self._emit_expression(expr.target)
-            return f"{target_code}.{expr.member}"
-
-        if isinstance(expr, BinaryExpr):
-            left = self._emit_expression(expr.left)
-            right = self._emit_expression(expr.right)
-            if expr.op == "contains":
-                return f"({right} in {left})"
-            return f"({left} {expr.op} {right})"
 
         if isinstance(expr, FunctionCallExpr):
             args_codes = [self._emit_expression(a) for a in expr.args]
