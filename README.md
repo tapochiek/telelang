@@ -244,6 +244,7 @@ send "Ваш баланс: {user.coins} монет."
 ### `state`
 Определяет шаг диалога в машине состояний (FSM):
 ```telelang
+database users { city: text }
 state wait_city {
     save user.city = message.text
     send "Ваш город {user.city} успешно сохранён!"
@@ -522,10 +523,15 @@ broadcast "📢 Важное объявление для всех!"
 ### `buttons` (Inline кнопки и URL)
 Блок кнопок под сообщением:
 ```telelang
+function buy_item() { send "Заказ принят" }
+function check_balance() { send user.coins }
+command "/shop" {
+send "Магазин"
 buttons {
     "Купить" -> buy_item()
     "Баланс" -> check_balance()
     "Сайт" -> url("https://telegram.org")
+}
 }
 ```
 

@@ -26,6 +26,7 @@ class Expr(ASTNode):
 class StringLiteral(Expr):
     """Строковый литерал, например "Привет!"."""
     value: str
+    parts: list[str | Expr] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -436,3 +437,42 @@ class AnalyticsDecl(Declaration):
 class Program(ASTNode):
     """Корневой узел программы TeleLang."""
     declarations: list[Declaration] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class UnaryExpr(Expr):
+    op: str
+    value: Expr
+
+
+@dataclass(frozen=True)
+class IndexExpr(Expr):
+    target: Expr
+    index: Expr | None
+    sliced: bool = False
+    end: Expr | None = None
+
+
+@dataclass(frozen=True)
+class MethodExpr(Expr):
+    target: Expr
+    name: str
+    args: list[Expr]
+
+
+@dataclass(frozen=True)
+class StoreStmt(Stmt):
+    target: Expr
+    value: Expr
+    op: str
+
+
+def walk(node):
+    """Обход всех дочерних узлов, включая аргументы и интерполяции."""
+    if isinstance(node, ASTNode):
+        yield node
+        for child in vars(node).values():
+            yield from walk(child)
+    elif isinstance(node, (list, tuple, dict)):
+        for child in node.values() if isinstance(node, dict) else node:
+            yield from walk(child)

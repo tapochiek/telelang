@@ -1,0 +1,82 @@
+"""Одинаковые сценарии в эмуляторе и двух сгенерированных обработчиках."""
+
+import ast
+import asyncio
+import __future__
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from telelang import TeleCompiler
+from telelang.codegen.project_emitter import ProjectEmitter
+from telelang.errors import TeleLangError
+from telelang.testing.mock_engine import MockRunner
+
+
+def handler(code, name="_handle_on_message_0"):
+    tree = ast.parse(code)
+    compile(tree, "generated", "exec")
+    selected = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if node.names[0].asname or isinstance(node, ast.Import) and node.names[0].name in ("asyncio", "logging"):
+                selected.append(node)
+        elif isinstance(node, ast.ClassDef) or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith(("_Ctx", "_core", "_Core")) or isinstance(node, ast.FunctionDef) or not node.name.startswith("_") or node.name == name:
+                node.decorator_list.clear()
+                selected.append(node)
+        elif isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "").startswith("_"):
+            selected.append(node)
+    scope = {"_get_user_db": AsyncMock(return_value=0)}
+    exec(compile(ast.Module(body=selected, type_ignores=[]), "<test>", "exec",
+                 flags=__future__.annotations.compiler_flag), scope)
+    return scope[name]
+
+
+def run(code, text, name="_handle_on_message_0"):
+    reply = AsyncMock()
+    event = SimpleNamespace(text=text, raw_text=text, message_id=1, id=1, photo=None, chat=None,
+                            from_user=None, answer=reply, respond=reply, get_sender=AsyncMock(return_value=None))
+    asyncio.run(handler(code, name)(event))
+    return [call.args[0] for call in reply.await_args_list]
+
+
+class CoreTests(unittest.TestCase):
+    def compare(self, body, expected, functions="", text="тест"):
+        source = ' "Core" ' + functions + ' on message { ' + body + ' }'
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bot.tl"
+            path.write_text("bot" + source)
+            runner = MockRunner(path, output=lambda _: None)
+            self.assertEqual(runner.handle_input(text), expected)
+            out = ProjectEmitter(path, path.parent / "build").emit_project()
+            for code in [(out / "core.py").read_text() + "\n" + (out / "main.py").read_text(), *(TeleCompiler.compile_source(mode + source)[1]
+                                                         for mode in ("bot", "userbot"))]:
+                self.assertEqual(run(code, text), expected)
+
+    def test_slices(self):
+        self.compare('let m = [[1,2],[3,4]] m[1][0] = -2 send "{m[-1][0]}" send m[0][:1] + [3]', ["-2", "[1, 3]"])
+
+    def test_list_methods(self):
+        self.compare("""
+        let a = []
+        a.append(1) a.insert(0,2) a.append(2)
+        let b = a.copy() a.clear() send a.length
+        b.sort() b.reverse() send b.count(2) send b.index(1)
+        b.remove(2) if b.contains(1) { send b.pop() } send b
+        """, ["0", "2", "2", "1", "[2]"])
+
+    def test_list_function(self):
+        self.compare('let a = [true,"x"] change(a) send a[1]', ["ok"], 'function change(a) { a[1] = "ok" }')
+
+    def test_unsafe_expression(self):
+        for expr in ('message.__class__', 'open("x")', '"{__import__(message.text)}"', 'user.bot', 'a.extend([])'):
+            with self.subTest(expr=expr), self.assertRaises(TeleLangError):
+                TeleCompiler.compile_source('bot "A" on message { send ' + expr + ' }')
+
+    def test_list_errors(self):
+        for expr, error in [('[][0]', IndexError), ('[1]["0"]', TypeError), ('1.append(3)', TypeError)]:
+            with self.assertRaises(error):
+                run(TeleCompiler.compile_source('bot "A" on message { send ' + expr + ' }')[1], "")

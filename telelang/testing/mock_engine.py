@@ -1,12 +1,15 @@
 """Тестовый движок (Mock Engine / Dry-Run) для команды tele test."""
 
 from __future__ import annotations
+from telelang import core
 import operator
 import random
 import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
+    ListLiteral, AugAssignStmt,
+    UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
     BinaryExpr,
     CommandDecl,
     ExprStmt,
@@ -164,6 +167,14 @@ class MockRunner:
                 self.output(f"Bot > {msg}")
                 responses.append(msg)
 
+            elif isinstance(stmt, StoreStmt):
+                ev = lambda x: self._eval_value(x, incoming_text, variables)
+                core._store(ev(stmt.target.target), ev(stmt.target.index), stmt.op, ev(stmt.value))
+            elif isinstance(stmt, AugAssignStmt) and isinstance(stmt.target, Identifier):
+                name = stmt.target.name
+                variables[name] = core._binary(stmt.op[0], variables[name], self._eval_value(stmt.value, incoming_text, variables))
+            elif isinstance(stmt, ExprStmt):
+                self._eval_value(stmt.expr, incoming_text, variables)
             elif isinstance(stmt, VariableAssignStmt):
                 variables[stmt.name] = self._eval_value(stmt.value, incoming_text, variables)
 
@@ -203,9 +214,25 @@ class MockRunner:
                 self.output("🤖 Бот > 👍 Поставил реакцию на сообщение")
 
     def _eval_value(self, expr, incoming_text: str, variables: dict):
+        def ev(x):
+            return self._eval_value(x, incoming_text, variables)
+
+        if isinstance(expr, ListLiteral):
+            return list(map(ev, expr.items))
+        if isinstance(expr, IndexExpr):
+            key = ev(expr.index) if expr.index else None
+            if expr.sliced:
+                key = slice(key, ev(expr.end) if expr.end else None)
+            return core._index(ev(expr.target), key)
+        if isinstance(expr, MethodExpr):
+            return core._method(ev(expr.target), expr.name, *map(ev, expr.args))
+        if isinstance(expr, UnaryExpr):
+            return -ev(expr.value) if expr.op == "-" else +ev(expr.value)
         if isinstance(expr, BinaryExpr):
             left = self._eval_value(expr.left, incoming_text, variables)
             right = self._eval_value(expr.right, incoming_text, variables)
+            if expr.op in ("+", "*"):
+                return core._binary(expr.op, left, right)
             operations = {
                 "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
                 "==": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
@@ -213,7 +240,7 @@ class MockRunner:
             }
             return operations[expr.op](left, right)
         if isinstance(expr, Identifier):
-            return variables.get(expr.name, str(expr))
+            return variables[expr.name]
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "random":
             low, high = (self._eval_value(arg, incoming_text, variables) for arg in expr.args)
             return random.randint(low, high)
@@ -223,7 +250,7 @@ class MockRunner:
             if expr.member in ("length", "lower", "upper"):
                 value = self._eval_value(expr.target, incoming_text, variables)
                 if expr.member == "length":
-                    return str.__len__(value)
+                    return len(value)
                 return str.lower(value) if expr.member == "lower" else str.upper(value)
             if isinstance(expr.target, Identifier):
                 field = (expr.target.name, expr.member)
@@ -237,11 +264,6 @@ class MockRunner:
                     return fields[field]
         if not isinstance(expr, StringLiteral):
             return getattr(expr, "value", str(expr))
-        val = expr.value
-        val = val.replace("{user.name}", self.user_name)
-        val = val.replace("{user.id}", str(self.user_id))
-        val = val.replace("{user.username}", self.user_username)
-        val = val.replace("{message.text}", incoming_text)
-        for key, value in variables.items():
-            val = val.replace("{" + key + "}", str(value))
-        return val
+        if not expr.parts:
+            return expr.value
+        return "".join(s if isinstance(s, str) else str(ev(s)) for s in expr.parts)

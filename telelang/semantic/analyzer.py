@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 import re
+import keyword
+from telelang import core
 from typing import Any, Optional
 from telelang.errors import TeleLangSemanticError
 from telelang.parser.ast_nodes import (
+    walk, FunctionCallExpr, MethodExpr, Identifier, VariableAssignStmt, IndexExpr,
     ApiDecl,
     AskStmt,
     AugAssignStmt,
@@ -126,6 +129,8 @@ class SemanticAnalyzer:
             )
 
         # 3. Проверка тел обработчиков, функций и состояний
+        for scheduler in self.schedulers:
+            self._check_block(scheduler.body)
         for cmd in self.commands:
             self._check_block(cmd.body)
 
@@ -142,6 +147,32 @@ class SemanticAnalyzer:
 
         for hk in self.hooks:
             self._check_block(hk.body)
+
+        fields = {
+            "message": {"text", "id", "message_id", "photo"},
+            "chat": {"id", "type"},
+            "user": {"id", "name", "username", "language", "coins", "is_premium"},
+        }
+        for database in self.databases.values():
+            fields["user"].update(database.fields)
+        for node in walk(program):
+            def reject(message):
+                raise TeleLangSemanticError(message, node.span, self.source)
+            if isinstance(node, CommandDecl) and not ("cmd_" + node.command[1:]).isidentifier():
+                reject("Недопустимое имя команды.")
+            if isinstance(node, FunctionDecl) and (keyword.iskeyword(node.name) or node.name.startswith("_")):
+                reject("Зарезервированное имя функции.")
+            if isinstance(node, FunctionCallExpr) and node.func_name not in self.functions and node.func_name not in ("random", "url", "webapp", "t"):
+                reject(f"Неизвестная функция {node.func_name}.")
+            if isinstance(node, MemberAccessExpr):
+                if node.member.startswith("_"):
+                    reject("Закрытые свойства недоступны.")
+                if isinstance(node.target, Identifier) and node.target.name in fields and node.member not in fields[node.target.name]:
+                    reject("Неизвестное поле контекста.")
+            if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS:
+                reject(f"Неизвестный метод {node.name}.")
+            if isinstance(node, Identifier) and node.name.startswith("__"):
+                reject("Внутренние имена недоступны.")
 
     def _check_bot_decl(self, decl: BotDecl) -> None:
         if self.userbot_decl:

@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
     ApiDecl,
     AskStmt,
     AugAssignStmt,
@@ -611,6 +612,11 @@ class Parser:
         tok = self._current()
 
         target = self._peek()
+        if tok.value == "let" and target.type in (TokenType.IDENTIFIER, TokenType.RESULT):
+            self.pos += 2
+            self._expect(TokenType.EQUALS, "После имени переменной нужен знак '='.")
+            return VariableAssignStmt(tok.span, target.value, self._parse_expression())
+
         if (tok.type == TokenType.IDENTIFIER and tok.value in ("ban", "mute", "kick")
                 and target.type == TokenType.IDENTIFIER and target.value == "user"):
             if not self.in_message_handler:
@@ -681,18 +687,19 @@ class Parser:
         if tok.type in (TokenType.IDENTIFIER, TokenType.RESULT):
             # Проверяем на обычное или составное присваивание (user.coins += 10, result = ...)
             expr = self._parse_expression()
-            if self._match(TokenType.EQUALS):
-                val_expr = self._parse_expression()
-                name = expr.name if isinstance(expr, Identifier) else str(expr)
-                return VariableAssignStmt(name=name, value=val_expr, span=expr.span)
-            elif self._match(TokenType.PLUS_EQUALS):
-                val_expr = self._parse_expression()
-                return AugAssignStmt(target=expr, op="+=", value=val_expr, span=expr.span)
-            elif self._match(TokenType.MINUS_EQUALS):
-                val_expr = self._parse_expression()
-                return AugAssignStmt(target=expr, op="-=", value=val_expr, span=expr.span)
-            else:
-                return ExprStmt(expr=expr, span=expr.span)
+            op = self._current()
+            if self._match(TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS):
+                value = self._parse_expression()
+                if isinstance(expr, Identifier):
+                    if op.value == "=":
+                        return VariableAssignStmt(tok.span, expr.name, value)
+                    return AugAssignStmt(tok.span, expr, op.value, value)
+                if isinstance(expr, MemberAccessExpr) and isinstance(expr.target, Identifier) and expr.target.name == "user" and op.value != "=":
+                    return AugAssignStmt(tok.span, expr, op.value, value)
+                if isinstance(expr, IndexExpr) and not expr.sliced:
+                    return StoreStmt(tok.span, expr, value, op.value)
+                raise TeleLangSyntaxError("Недопустимая цель присваивания.", tok.span, self.source)
+            return ExprStmt(expr=expr, span=expr.span)
 
         raise TeleLangSyntaxError(
             f"Неожиданная инструкция: '{tok.value}'.",
@@ -1014,12 +1021,25 @@ class Parser:
         return left
 
     def _parse_postfix(self) -> Expr:
+        op = self._current()
+        if self._match(TokenType.MINUS, TokenType.PLUS):
+            return UnaryExpr(op.span, op.value, self._parse_postfix())
         expr = self._parse_primary()
 
         while True:
+            if self._match(TokenType.LBRACKET):
+                start = None if self._current().type == TokenType.COLON else self._parse_expression()
+                sliced = self._match(TokenType.COLON)
+                end = self._parse_expression() if sliced and self._current().type != TokenType.RBRACKET else None
+                self._expect(TokenType.RBRACKET, "Ожидалась скобка ']'.")
+                expr = IndexExpr(expr.span, expr, start, sliced, end)
+                continue
             # Доступ к полям: expr.member (user.coins, message.text)
             if self._match(TokenType.DOT):
-                member_tok = self._expect(TokenType.IDENTIFIER, "Ожидалось имя свойства после точки.")
+                member_tok = self._current()
+                if member_tok.type == TokenType.STRING or not str(member_tok.value).isidentifier():
+                    raise TeleLangSyntaxError("Ожидалось имя свойства.", member_tok.span, self.source)
+                self.pos += 1
                 span = SourceSpan(expr.span.line, expr.span.column, len(member_tok.value) + 1, self.file_path)
                 expr = MemberAccessExpr(target=expr, member=member_tok.value, span=span)
                 continue
@@ -1036,7 +1056,12 @@ class Parser:
                     raise TeleLangSyntaxError(f"Свойство .{expr.member} используется без скобок.", expr.span, self.source)
                 if isinstance(expr, Identifier) and expr.name == "random" and len(args) != 2:
                     raise TeleLangSyntaxError("random ожидает две целые границы.", expr.span, self.source)
-                func_name = expr.name if isinstance(expr, Identifier) else str(expr)
+                if isinstance(expr, MemberAccessExpr):
+                    expr = MethodExpr(expr.span, expr.target, expr.member, args)
+                    continue
+                if not isinstance(expr, Identifier):
+                    raise TeleLangSyntaxError("Ожидалось имя функции.", expr.span, self.source)
+                func_name = expr.name
                 span = SourceSpan(expr.span.line, expr.span.column, 1, self.file_path)
                 expr = FunctionCallExpr(func_name=func_name, args=args, span=span)
                 continue
@@ -1050,7 +1075,7 @@ class Parser:
 
         if tok.type == TokenType.STRING:
             self.pos += 1
-            return StringLiteral(value=tok.value, span=tok.span)
+            return self._string(tok)
 
         if tok.type == TokenType.NUMBER:
             self.pos += 1
@@ -1096,3 +1121,44 @@ class Parser:
             source_code=self.source,
             hint='Например: строка "...", число 100 или переменная.',
         )
+
+    def _string(self, tok):
+        from telelang.lexer.lexer import Lexer
+        text = tok.value
+        if "{" not in text or "}" not in text:
+            return StringLiteral(tok.span, text)
+        parts = []
+        i = 0
+        while i < len(text):
+            if text.startswith(("{{", "}}"), i):
+                parts.append(text[i])
+                i += 2
+            elif text[i] == "{":
+                depth, quoted, j = 1, False, i + 1
+                while depth and j < len(text):
+                    ch = text[j]
+                    if quoted and ch == "\\":
+                        j += 1
+                    elif ch == '"':
+                        quoted = not quoted
+                    elif not quoted:
+                        depth += (ch == "{") - (ch == "}")
+                    j += 1
+                if depth:
+                    raise TeleLangSyntaxError("Незакрытая интерполяция.", tok.span, self.source)
+                src = text[i+1:j-1]
+                if not src.strip() or src.lstrip().startswith('"') and ":" in src:
+                    parts.append(text[i:j])
+                else:
+                    lexer = Lexer(src, file_path=self.file_path)
+                    lexer.line = tok.span.line + text[:i].count("\n")
+                    nested = Parser(lexer.tokenize(), src, self.file_path)
+                    parts.append(nested._parse_expression())
+                    nested._expect(TokenType.EOF, "Лишний текст в интерполяции.")
+                i = j
+            else:
+                j = text.find("{", i)
+                j = len(text) if j < 0 else j
+                parts.append(text[i:j].replace("}}", "}"))
+                i = j
+        return StringLiteral(tok.span, text, parts)
