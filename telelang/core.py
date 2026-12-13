@@ -113,3 +113,81 @@ def _core_guard(fn):
         finally:
             _depth.reset(token)
     return invoke
+
+
+import math as _math
+import re as _re
+
+_TYPES = {type(None): "null", bool: "boolean", int: "integer", float: "float",
+          str: "string", list: "list", dict: "dict", range: "range"}
+_CONVERSIONS = {"number", "float", "int", "bool", "string", "list"}
+_PREDICATES = {"is_number","is_integer","is_boolean","is_null","is_string","is_list","is_dict"}
+
+
+def _type(value):
+    return "dict" if isinstance(value, dict) else _TYPES.get(type(value), "context")
+
+
+def _number(value):
+    if type(value) is str:
+        value = value.strip()
+        if not _re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+            raise ValueError("Ожидалось число")
+        value = float(value) if any(c in value for c in ".eE") else int(value)
+    if type(value) is int or type(value) is float and _math.isfinite(value):
+        return value
+    raise ValueError("Ожидалось конечное число")
+
+
+def _display(value):
+    if isinstance(value, (list, dict)):
+        count = 0
+        def check(item, depth):
+            nonlocal count
+            count += len(item) if isinstance(item, str) else 1
+            if count > _MAX_TEXT or depth > 64:
+                raise ValueError("Слишком большая или циклическая коллекция")
+            if isinstance(item, (list, dict)):
+                for child in item.values() if isinstance(item, dict) else item:
+                    check(child, depth + 1)
+        check(value, 0)
+    return str(value)
+
+
+def _convert(name, value, fallback=_missing):
+    if name == "type":
+        return _type(value)
+    if name in _PREDICATES:
+        if name in ("is_number", "is_integer"):
+            try:
+                n = _number(value)
+                return name == "is_number" or type(n) is int
+            except (ValueError, OverflowError):
+                return False
+        return _type(value) == name[3:]
+    try:
+        if name == "string":
+            if value is None:
+                return "null"
+            if type(value) is bool:
+                return "true" if value else "false"
+            return _display(value)
+        if name == "list":
+            items = _iterable(value)
+            if len(items) > _MAX_ITEMS:
+                raise ValueError
+            return list(items)
+        if name == "bool":
+            if isinstance(value, str):
+                return {"true":True,"false":False,"0":False,"1":True,"":False}[value.strip().lower()]
+            return bool(value)
+        n = _number(value)
+        if name == "int":
+            return int(n)
+        if name == "float":
+            return _number(float(n))
+        return n
+    except (ValueError, TypeError, KeyError, OverflowError):
+        if fallback is not _missing:
+            return fallback
+        raise ValueError(f"Невозможно преобразовать значение в {name}") from None

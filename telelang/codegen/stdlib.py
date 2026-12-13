@@ -1,6 +1,7 @@
 """Общие правила генерации выражений и инструкций."""
 
 from importlib.resources import files
+from telelang import core
 from telelang.parser import ast_nodes as nodes
 
 STD_IMPORTS = (
@@ -63,6 +64,8 @@ def defaults(fn, emit):
 
 def emit_std(expr, owner):
     emit = owner._emit_expression
+    if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
+        return f"_convert({expr.func_name!r}, " + ", ".join(map(emit, expr.args)) + ")"
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "range":
         return "_range(" + ", ".join(map(emit, expr.args)) + ")"
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "random":
