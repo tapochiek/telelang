@@ -42,7 +42,7 @@ FROM python:3.12-slim
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/.tele-runtime.zip
-RUN pip install --no-cache-dir 'aiogram>=3.0.0' 'aiosqlite>=0.19.0' 'python-dotenv>=1.0.0' 'aiohttp>=3.8.0'{extra_pkgs}
+RUN pip install --no-cache-dir 'aiogram>=3.0.0' 'aiosqlite>=0.19.0' 'python-dotenv>=1.0.0' 'aiohttp>=3.8.0' 'regex>=2024.11.6'{extra_pkgs}
 COPY . /app/
 CMD {command}
 """

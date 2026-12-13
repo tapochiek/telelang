@@ -166,6 +166,10 @@ class SemanticAnalyzer:
                 reject("Недопустимое имя команды.")
             if isinstance(node, FunctionDecl) and (keyword.iskeyword(node.name) or node.name.startswith("_")):
                 reject("Зарезервированное имя функции.")
+            if isinstance(node, FunctionCallExpr) and node.func_name in ("len", "sleep", "sleep_ms"):
+                if len(node.args) != 1:
+                    reject("Ожидался один аргумент.")
+                continue
             if isinstance(node, FunctionCallExpr) and node.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
                 if len(node.args) not in ((1, 2) if node.func_name in core._CONVERSIONS else (1,)):
                     reject("Неверное число аргументов преобразования.")
@@ -189,7 +193,7 @@ class SemanticAnalyzer:
                 if not low <= len(node.args) <= high:
                     reject("Неверное число аргументов стандартной функции.")
                 continue
-            if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS and node.name not in core._DICT_METHODS:
+            if isinstance(node, MethodExpr) and node.name not in core._LIST_METHODS and node.name not in core._DICT_METHODS and node.name not in core._STRING_METHODS:
                 reject(f"Неизвестный метод {node.name}.")
             if isinstance(node, Identifier) and node.name.startswith("__"):
                 reject("Внутренние имена недоступны.")

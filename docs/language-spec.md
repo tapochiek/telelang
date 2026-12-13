@@ -116,3 +116,22 @@ on webapp_data {
     catch e { send "Ошибка данных" }
 }
 ```
+
+## Расширенная стандартная библиотека
+
+- math поддерживает abs, round(x[, знаки]), floor, ceil, sqrt, pow (результат float), min, max, sum(список), average(список) и pi.
+- Строковые свойства length, lower, upper сохраняют поведение. Методы trim(), replace(что, чем), split([разделитель]), starts_with, ends_with, contains, substring(начало[, конец]), repeat(n), capitalize(), index(что) не меняют исходную строку. index при отсутствии совпадения выдаёт ValueError.
+- len(x) даёт размер. join(разделитель) склеивает представления элементов, first() и last() требуют непустого списка. unique(), reversed() и sorted() создают новые списки.
+- random(a,b) включает обе границы. random.choice(список), random.float(a,b), random.boolean() возвращают значения, random.shuffle(список) перемешивает на месте.
+- time.now и time.timestamp() дают целые секунды Unix. time.year, month, day, hour, minute и second используют UTC. time.format(секунды, формат[, зона]) и time.parse(текст, формат[, зона]) используют форматы strftime и имена IANA (например Europe/Moscow), по умолчанию UTC. sleep(секунды) и sleep_ms(миллисекунды) асинхронны, в эмуляторе задержка виртуальная.
+- regex.match(шаблон, текст) проверяет начало, search ищет в любом месте. findall возвращает полные совпадения, replace(шаблон, замена, текст) использует буквальную замену. До 512 символов шаблона и 32 768 символов текста. Тайм-аут сопоставления 50 мс.
+- validate.email требует непустую локальную часть из латинских букв, цифр или ._%+-, один @, домен с метками из латиницы, цифр и дефиса и последнюю зону из 2–63 латинских букв. validate.url требует http или https, непустой хост, без логина, пробелов, управляющих символов и обратной косой черты, порт при наличии 1–65535. validate.phone принимает + и 8–15 цифр без начального нуля. validate.username принимает необязательный @, затем 5–32 символа ASCII (латиница, цифры, подчёркивание), первый — буква. Это только проверка формата.
+- base64.encode, base64.decode, url.encode, url.decode работают с текстом UTF-8. uuid.generate() выдаёт UUID версии 4.
+
+```telelang
+bot "Слова"
+on message {
+    let words = message.text.trim().lower.split()
+    send words.unique().sorted().join(", ")
+}
+```

@@ -10,14 +10,21 @@ import time
 from pathlib import Path
 from telelang.compiler import TeleCompiler
 from telelang.parser.ast_nodes import (
-    HookDecl, CallApiExpr,
-    TryStmt, ThrowStmt,
-    ReturnStmt, NullLiteral,
+    HookDecl,
+    CallApiExpr,
+    TryStmt,
+    ThrowStmt,
+    ReturnStmt,
+    NullLiteral,
     LoopControl,
     LoopStmt,
     DictLiteral,
-    ListLiteral, AugAssignStmt,
-    UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
+    ListLiteral,
+    AugAssignStmt,
+    UnaryExpr,
+    IndexExpr,
+    MethodExpr,
+    StoreStmt,
     BinaryExpr,
     CommandDecl,
     ExprStmt,
@@ -56,7 +63,7 @@ class _Flow(BaseException):
 def _event(method):
     def dispatch(self, *args, **kwargs):
         start = time.perf_counter()
-        self.steps = self.depth = 0
+        self.steps = self.depth = self.virtual_seconds = 0
         self.cancelled.clear()
         self.locals, self.returns, self.errors = {}, [], []
         self.trace = {}
@@ -66,24 +73,45 @@ def _event(method):
             info = core._error(exc)
             self.errors.append(info)
             for decl in self.program.declarations:
-                if isinstance(decl, HookDecl) and decl.hook_type == "on_error" and not isinstance(exc, InterruptedError):
-                    self._invoke(decl.body, args[0] if args and isinstance(args[0], str) else "", self.responses, {"error":info})
+                if (
+                    isinstance(decl, HookDecl)
+                    and decl.hook_type == "on_error"
+                    and not isinstance(exc, InterruptedError)
+                ):
+                    self._invoke(
+                        decl.body,
+                        args[0] if args and isinstance(args[0], str) else "",
+                        self.responses,
+                        {"error": info},
+                    )
                     return self.responses
             raise
         finally:
-            self.trace = dict(steps=self.steps, ms=round((time.perf_counter()-start)*1000, 3),
-                              errors=self.errors, returns=self.returns, variables=self.locals)
+            self.trace = dict(
+                steps=self.steps,
+                ms=round((time.perf_counter() - start) * 1000, 3),
+                errors=self.errors,
+                returns=self.returns,
+                variables=self.locals,
+            )
+
     return dispatch
 
 
 class MockRunner:
     """Локальный эмулятор Telegram-бота для интерактивного тестирования в терминале."""
 
-    def __init__(self, file_path: str | Path, *, confined=False, output=print, limit=None):
+    def __init__(
+        self, file_path: str | Path, *, confined=False, output=print, limit=None
+    ):
         self.file_path = Path(file_path).resolve()
         self.compiler = TeleCompiler()
-        self.program, self.resolver, *_ = self.compiler.load_project(self.file_path, confined=confined)
-        self.limit = int(os.environ.get("TELE_TEST_LIMIT", "50000")) if limit is None else limit
+        self.program, self.resolver, *_ = self.compiler.load_project(
+            self.file_path, confined=confined
+        )
+        self.limit = (
+            int(os.environ.get("TELE_TEST_LIMIT", "50000")) if limit is None else limit
+        )
         self.cancelled = Event()
         self.steps = 0
         self.apis = {}
@@ -96,13 +124,18 @@ class MockRunner:
     def run_interactive(self) -> None:
         bot_name = "TeleBot"
         for decl in self.program.declarations:
-            if hasattr(decl, "name") and type(decl).__name__ in ("BotDecl", "UserbotDecl"):
+            if hasattr(decl, "name") and type(decl).__name__ in (
+                "BotDecl",
+                "UserbotDecl",
+            ):
                 bot_name = decl.name
                 break
 
         print("=" * 60)
         print(f"  🤖 TeleLang DRY-RUN TEST: {bot_name}")
-        print(f"  Пользователь: {self.user_name} (@{self.user_username}, id={self.user_id})")
+        print(
+            f"  Пользователь: {self.user_name} (@{self.user_username}, id={self.user_id})"
+        )
         print("  Введите текст команды (например /start) или сообщение.")
         print("  Для выхода введите 'exit'.")
         print("=" * 60)
@@ -125,15 +158,17 @@ class MockRunner:
                 self._interactive_event(user_input)
             except Exception as exc:
                 info = core._error(exc)
-                self.output(f"{info['file']}:{info['line']} {info['type']} — {info['message']}")
+                self.output(
+                    f"{info['file']}:{info['line']} {info['type']} — {info['message']}"
+                )
 
     def _interactive_event(self, user_input):
-            if user_input.startswith(":reply "):
-                self.handle_input(user_input[len(":reply "):], is_reply=True)
-            elif user_input.startswith(":webapp "):
-                self.handle_webapp_data(user_input[len(":webapp "):])
-            else:
-                self.handle_input(user_input)
+        if user_input.startswith(":reply "):
+            self.handle_input(user_input[len(":reply ") :], is_reply=True)
+        elif user_input.startswith(":webapp "):
+            self.handle_webapp_data(user_input[len(":webapp ") :])
+        else:
+            self.handle_input(user_input)
 
     def cancel(self):
         self.cancelled.set()
@@ -193,8 +228,13 @@ class MockRunner:
         self.responses = responses = []
         self.depth = 0
         self.is_reply = False
-        if isinstance(target, FunctionCallExpr) and target.func_name in ("url", "webapp"):
-            self.output(f"{target.func_name}: {self._eval_value(target.args[0], text, variables)}")
+        if isinstance(target, FunctionCallExpr) and target.func_name in (
+            "url",
+            "webapp",
+        ):
+            self.output(
+                f"{target.func_name}: {self._eval_value(target.args[0], text, variables)}"
+            )
         elif isinstance(target, FunctionCallExpr):
             self.buttons.clear()
             self.call_function(target, text, variables, responses)
@@ -206,24 +246,40 @@ class MockRunner:
         except _Return as result:
             return result.args[0]
 
-    def call_function(self, call, incoming_text, variables, responses, *, is_reply=False):
-        fn = next(d for d in self.program.declarations if isinstance(d, FunctionDecl) and d.name == call.func_name)
+    def call_function(
+        self, call, incoming_text, variables, responses, *, is_reply=False
+    ):
+        fn = next(
+            d
+            for d in self.program.declarations
+            if isinstance(d, FunctionDecl) and d.name == call.func_name
+        )
         args = [self._eval_value(arg, incoming_text, variables) for arg in call.args]
         if self.depth >= 64:
             raise RuntimeError("Превышена глубина вызовов")
         self.depth += 1
         try:
             frame = dict(zip(fn.params, args))
-            for name in fn.params[len(args):]:
+            for name in fn.params[len(args) :]:
                 frame[name] = self._eval_value(fn.defaults[name], incoming_text, frame)
-            result = self._invoke(fn.body, incoming_text, responses, frame, is_reply=is_reply)
+            result = self._invoke(
+                fn.body, incoming_text, responses, frame, is_reply=is_reply
+            )
             if len(self.returns) < 50:
                 self.returns.append((fn.name, result))
             return result
         finally:
             self.depth -= 1
 
-    def _execute_block(self, block, incoming_text: str, responses: list[str], variables=None, *, is_reply=False) -> None:
+    def _execute_block(
+        self,
+        block,
+        incoming_text: str,
+        responses: list[str],
+        variables=None,
+        *,
+        is_reply=False,
+    ) -> None:
         if variables is None:
             variables = {}
         if not self.depth:
@@ -232,10 +288,20 @@ class MockRunner:
             try:
                 self._tick()
                 if isinstance(stmt, ThrowStmt):
-                    raise core._CoreUserError(core._redact(core._display(self._eval_value(stmt.value, incoming_text, variables))))
+                    raise core._CoreUserError(
+                        core._redact(
+                            core._display(
+                                self._eval_value(stmt.value, incoming_text, variables)
+                            )
+                        )
+                    )
                 if isinstance(stmt, TryStmt):
+
                     def execute(body):
-                        self._execute_block(body, incoming_text, responses, variables, is_reply=is_reply)
+                        self._execute_block(
+                            body, incoming_text, responses, variables, is_reply=is_reply
+                        )
+
                     try:
                         execute(stmt.body)
                     except InterruptedError:
@@ -257,18 +323,33 @@ class MockRunner:
                             execute(stmt.cleanup)
                     continue
                 if isinstance(stmt, ReturnStmt):
-                    raise _Return(self._eval_value(stmt.value, incoming_text, variables) if stmt.value else None)
+                    raise _Return(
+                        self._eval_value(stmt.value, incoming_text, variables)
+                        if stmt.value
+                        else None
+                    )
                 if isinstance(stmt, LoopControl):
                     raise _Flow(stmt.action)
                 if isinstance(stmt, LoopStmt):
+
                     def evaluate():
-                        return self._eval_value(stmt.expression, incoming_text, variables)
+                        return self._eval_value(
+                            stmt.expression, incoming_text, variables
+                        )
+
                     def body():
                         self._tick()
                         try:
-                            self._execute_block(stmt.body, incoming_text, responses, variables, is_reply=is_reply)
+                            self._execute_block(
+                                stmt.body,
+                                incoming_text,
+                                responses,
+                                variables,
+                                is_reply=is_reply,
+                            )
                         except _Flow as signal:
                             return signal.args[0] == "break"
+
                     if not stmt.names:
                         while evaluate():
                             if body():
@@ -280,7 +361,9 @@ class MockRunner:
                             if len(stmt.names) == 1:
                                 variables[stmt.names[0]] = item
                             else:
-                                variables[stmt.names[0]], variables[stmt.names[1]] = item
+                                variables[stmt.names[0]], variables[stmt.names[1]] = (
+                                    item
+                                )
                             if body():
                                 break
                     finally:
@@ -289,13 +372,17 @@ class MockRunner:
                         variables.update(saved)
                 elif isinstance(stmt, LogStmt):
                     level = "ERROR" if stmt.is_error else "LOG"
-                    self.output(f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}")
+                    self.output(
+                        f"{level} > {self._eval_value(stmt.message, incoming_text, variables)}"
+                    )
                 elif isinstance(stmt, DeleteMessageStmt):
                     self.output("Bot > [удалено текущее сообщение]")
                 elif isinstance(stmt, BanUserStmt):
                     self.output(f"Bot > [бан пользователя {self.user_id}]")
                 elif isinstance(stmt, MuteUserStmt):
-                    self.output(f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]")
+                    self.output(
+                        f"Bot > [мут пользователя {self.user_id} на {stmt.minutes} мин.]"
+                    )
                 elif isinstance(stmt, KickUserStmt):
                     self.output(f"Bot > [кик пользователя {self.user_id}]")
                 elif isinstance(stmt, PinMessageStmt):
@@ -310,31 +397,60 @@ class MockRunner:
 
                 elif isinstance(stmt, StoreStmt):
                     ev = lambda x: self._eval_value(x, incoming_text, variables)
-                    core._store(ev(stmt.target.target), stmt.target.member if isinstance(stmt.target, MemberAccessExpr) else ev(stmt.target.index), stmt.op, ev(stmt.value))
-                elif isinstance(stmt, AugAssignStmt) and isinstance(stmt.target, Identifier):
+                    core._store(
+                        ev(stmt.target.target),
+                        stmt.target.member
+                        if isinstance(stmt.target, MemberAccessExpr)
+                        else ev(stmt.target.index),
+                        stmt.op,
+                        ev(stmt.value),
+                    )
+                elif isinstance(stmt, AugAssignStmt) and isinstance(
+                    stmt.target, Identifier
+                ):
                     name = stmt.target.name
-                    variables[name] = core._binary(stmt.op[0], variables[name], self._eval_value(stmt.value, incoming_text, variables))
+                    variables[name] = core._binary(
+                        stmt.op[0],
+                        variables[name],
+                        self._eval_value(stmt.value, incoming_text, variables),
+                    )
                 elif isinstance(stmt, ExprStmt):
                     self._eval_value(stmt.expr, incoming_text, variables)
                 elif isinstance(stmt, VariableAssignStmt):
-                    variables[stmt.name] = self._eval_value(stmt.value, incoming_text, variables)
+                    variables[stmt.name] = self._eval_value(
+                        stmt.value, incoming_text, variables
+                    )
 
                 elif isinstance(stmt, IfStmt):
-                    condition = self._eval_value(stmt.condition, incoming_text, variables)
+                    condition = self._eval_value(
+                        stmt.condition, incoming_text, variables
+                    )
                     branch = stmt.then_branch if condition else stmt.else_branch
                     if branch is not None:
-                        self._execute_block(branch, incoming_text, responses, variables, is_reply=is_reply)
+                        self._execute_block(
+                            branch,
+                            incoming_text,
+                            responses,
+                            variables,
+                            is_reply=is_reply,
+                        )
 
                 elif isinstance(stmt, ButtonsBlock):
                     self.output("       [ Клавиатура: ]")
                     for btn in stmt.buttons:
                         self.buttons.append((btn, incoming_text, variables.copy()))
                         emoji = f"{btn.icon_emoji} " if btn.icon_emoji else ""
-                        suffix = f" (Mini App: {btn.target.args[0].value})" if btn.is_webapp else ""
+                        suffix = (
+                            f" (Mini App: {btn.target.args[0].value})"
+                            if btn.is_webapp
+                            else ""
+                        )
                         self.output(f"       🔘 [{emoji}{btn.label}]{suffix}")
 
                 elif isinstance(stmt, SendMediaStmt):
-                    self.output(f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}")
+                    self.output(
+                        f"🤖 Бот > 📁 [Медиа: {stmt.media_type}] {stmt.file_path}"
+                    )
 
                 elif isinstance(stmt, SendPollStmt):
                     q = getattr(stmt.question, "value", str(stmt.question))
@@ -349,25 +465,41 @@ class MockRunner:
                 elif isinstance(stmt, SendRichStmt):
                     self.output("🤖 Бот > 📄 [Rich Message]")
                     for blk in stmt.blocks:
-                        self.output(f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}")
+                        self.output(
+                            f"         • {blk.get('type')}: {blk.get('text', blk.get('rows', ''))}"
+                        )
 
                 elif isinstance(stmt, ReactStmt):
                     self.output("🤖 Бот > 👍 Поставил реакцию на сообщение")
 
             except Exception as exc:
-                core._locate(exc, Path(stmt.span.file_path or "<код>").name, stmt.span.line)
+                core._locate(
+                    exc, Path(stmt.span.file_path or "<код>").name, stmt.span.line
+                )
                 raise
 
     def _eval_value(self, expr, incoming_text: str, variables: dict):
         def ev(x):
             return self._eval_value(x, incoming_text, variables)
 
-        if isinstance(expr, FunctionCallExpr) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
-            return core._convert(expr.func_name, *map(ev,expr.args))
+        if isinstance(expr, FunctionCallExpr) and expr.func_name == "len":
+            return len(ev(expr.args[0]))
+        if isinstance(expr, FunctionCallExpr) and expr.func_name in (
+            "sleep",
+            "sleep_ms",
+        ):
+            self.virtual_seconds += core._delay(
+                ev(expr.args[0]), 1 if expr.func_name == "sleep" else 1000
+            )
+            return None
+        if isinstance(
+            expr, FunctionCallExpr
+        ) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
+            return core._convert(expr.func_name, *map(ev, expr.args))
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "range":
             return core._range(*map(ev, expr.args))
         if isinstance(expr, CallApiExpr):
-            params = {k:ev(v) for k,v in expr.params.items()}
+            params = {k: ev(v) for k, v in expr.params.items()}
             if expr.api_name not in self.apis:
                 raise ConnectionError("API недоступен в эмуляторе")
             return self.apis[expr.api_name](params)
@@ -382,7 +514,7 @@ class MockRunner:
             return core._index(ev(expr.target), key)
         if isinstance(expr, MethodExpr):
             if isinstance(expr.target, Identifier) and expr.target.name in core._SPACES:
-                return core._standard(expr.target.name,expr.name,*map(ev,expr.args))
+                return core._standard(expr.target.name, expr.name, *map(ev, expr.args))
             return core._method(ev(expr.target), expr.name, *map(ev, expr.args))
         if isinstance(expr, UnaryExpr):
             if expr.op == "not":
@@ -402,19 +534,35 @@ class MockRunner:
             if expr.op in ("+", "*", "%"):
                 return core._binary(expr.op, left, right)
             operations = {
-                "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
-                "==": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
-                "<=": operator.le, ">=": operator.ge, "contains": operator.contains,
+                "+": operator.add,
+                "-": operator.sub,
+                "*": operator.mul,
+                "/": operator.truediv,
+                "==": operator.eq,
+                "!=": operator.ne,
+                "<": operator.lt,
+                ">": operator.gt,
+                "<=": operator.le,
+                ">=": operator.ge,
+                "contains": operator.contains,
             }
             return operations[expr.op](left, right)
         if isinstance(expr, Identifier):
             return variables[expr.name]
         if isinstance(expr, FunctionCallExpr) and expr.func_name == "random":
-            low, high = (self._eval_value(arg, incoming_text, variables) for arg in expr.args)
+            low, high = (
+                self._eval_value(arg, incoming_text, variables) for arg in expr.args
+            )
             return random.randint(low, high)
         if isinstance(expr, FunctionCallExpr):
-            return self.call_function(expr, incoming_text, variables, self.responses, is_reply=self.is_reply)
+            return self.call_function(
+                expr, incoming_text, variables, self.responses, is_reply=self.is_reply
+            )
         if isinstance(expr, MemberAccessExpr):
+            if isinstance(
+                expr.target, Identifier
+            ) and expr.member in core._CONSTANTS.get(expr.target.name, ()):
+                return core._constant(expr.target.name, expr.member)
             if expr.is_time_now:
                 return int(time.time())
             if expr.member in ("length", "lower", "upper"):
@@ -427,10 +575,14 @@ class MockRunner:
                 fields = {
                     ("message", "text"): incoming_text,
                     ("user", "id"): self.user_id,
-                    ("user", "coins"): 0, ("user", "language"): "ru",
-                    ("user", "is_premium"): False, ("message", "photo"): False,
-                    ("message", "id"): 1, ("message", "message_id"): 1,
-                    ("chat", "id"): self.user_id, ("chat", "type"): "private",
+                    ("user", "coins"): 0,
+                    ("user", "language"): "ru",
+                    ("user", "is_premium"): False,
+                    ("message", "photo"): False,
+                    ("message", "id"): 1,
+                    ("message", "message_id"): 1,
+                    ("chat", "id"): self.user_id,
+                    ("chat", "type"): "private",
                     ("user", "username"): self.user_username,
                     ("user", "name"): self.user_name,
                 }

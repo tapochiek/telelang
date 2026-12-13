@@ -482,6 +482,7 @@ class ProjectEmitter:
             "aiogram>=3.0.0",
             "aiosqlite>=0.19.0",
             "python-dotenv>=1.0.0",
+            "regex>=2024.11.6",
             "aiohttp>=3.8.0",
         ]
         if is_userbot:

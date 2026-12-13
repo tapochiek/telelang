@@ -25,10 +25,13 @@ def mark_location(lines, offset, stmt, pad):
     if len(lines) == offset:
         return
     filename = Path(stmt.span.file_path or "<код>").name
-    lines[offset:] = [pad + "try:", *("    " + line for line in lines[offset:]),
-                      pad + "except Exception as _failure:",
-                      f"{pad}    _locate(_failure, {filename!r}, {stmt.span.line})",
-                      pad + "    raise"]
+    lines[offset:] = [
+        pad + "try:",
+        *("    " + line for line in lines[offset:]),
+        pad + "except Exception as _failure:",
+        f"{pad}    _locate(_failure, {filename!r}, {stmt.span.line})",
+        pad + "    raise",
+    ]
 
 
 def emit_statement(stmt, owner, pad):
@@ -36,13 +39,15 @@ def emit_statement(stmt, owner, pad):
     if isinstance(stmt, nodes.ThrowStmt):
         return [f"{pad}raise _CoreUserError(_redact(_display({emit(stmt.value)})))"]
     if isinstance(stmt, nodes.TryStmt):
+
         def block(body):
-            return owner._emit_block(body, len(pad)+4) or [pad + "    pass"]
+            return owner._emit_block(body, len(pad) + 4) or [pad + "    pass"]
+
         lines = [pad + "try:", *block(stmt.body), pad + "except Exception as _caught:"]
         previous = getattr(owner, "bindings", {})
         name = f"_caught_{len(pad)}"
         try:
-            owner.bindings = {**previous, stmt.name:name}
+            owner.bindings = {**previous, stmt.name: name}
             lines.extend([f"{pad}    {name} = _error(_caught)", *block(stmt.handler)])
         finally:
             owner.bindings = previous
@@ -69,18 +74,28 @@ def emit_statement(stmt, owner, pad):
             owner.bindings = previous
     if isinstance(stmt, nodes.StoreStmt):
         target = stmt.target
-        key = repr(target.member) if isinstance(target, nodes.MemberAccessExpr) else emit(target.index)
-        return [f"{pad}_store({emit(target.target)}, {key}, {stmt.op!r}, {emit(stmt.value)})"]
+        key = (
+            repr(target.member)
+            if isinstance(target, nodes.MemberAccessExpr)
+            else emit(target.index)
+        )
+        return [
+            f"{pad}_store({emit(target.target)}, {key}, {stmt.op!r}, {emit(stmt.value)})"
+        ]
     if isinstance(stmt, nodes.VariableAssignStmt):
         return [f"{pad}{binding(owner, stmt.name)} = {emit(stmt.value)}"]
-    if isinstance(stmt, nodes.AugAssignStmt) and isinstance(stmt.target, nodes.Identifier):
+    if isinstance(stmt, nodes.AugAssignStmt) and isinstance(
+        stmt.target, nodes.Identifier
+    ):
         name = binding(owner, stmt.target.name)
         return [f"{pad}{name} = _binary({stmt.op[0]!r}, {name}, {emit(stmt.value)})"]
     return None
 
 
 def signature(fn):
-    return [local(name) + ("=_missing" if name in fn.defaults else "") for name in fn.params]
+    return [
+        local(name) + ("=_missing" if name in fn.defaults else "") for name in fn.params
+    ]
 
 
 def defaults(fn, emit):
@@ -91,7 +106,17 @@ def defaults(fn, emit):
 
 def emit_std(expr, owner):
     emit = owner._emit_expression
-    if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
+    if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "len":
+        return f"_tl_builtin.len({emit(expr.args[0])})"
+    if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name in (
+        "sleep",
+        "sleep_ms",
+    ):
+        scale = 1 if expr.func_name == "sleep" else 1000
+        return f"(await asyncio.sleep(_delay({emit(expr.args[0])}, {scale})))"
+    if isinstance(
+        expr, nodes.FunctionCallExpr
+    ) and expr.func_name in core._CONVERSIONS | core._PREDICATES | {"type"}:
         return f"_convert({expr.func_name!r}, " + ", ".join(map(emit, expr.args)) + ")"
     if isinstance(expr, nodes.FunctionCallExpr) and expr.func_name == "range":
         return "_range(" + ", ".join(map(emit, expr.args)) + ")"
@@ -102,7 +127,10 @@ def emit_std(expr, owner):
     if isinstance(expr, nodes.StringLiteral):
         if not expr.parts:
             return repr(expr.value)
-        parts = [repr(s) if isinstance(s, str) else f"_tl_builtin.str({emit(s)})" for s in expr.parts]
+        parts = [
+            repr(s) if isinstance(s, str) else f"_tl_builtin.str({emit(s)})"
+            for s in expr.parts
+        ]
         return "(''.join([" + ", ".join(parts) + "]))"
     if isinstance(expr, (nodes.NumberLiteral, nodes.BooleanLiteral)):
         return repr(expr.value)
@@ -111,7 +139,9 @@ def emit_std(expr, owner):
             return expr.name
         return binding(owner, expr.name)
     if isinstance(expr, nodes.DictLiteral):
-        return "{" + ", ".join(f"{k!r}: {emit(v)}" for k, v in expr.entries.items()) + "}"
+        return (
+            "{" + ", ".join(f"{k!r}: {emit(v)}" for k, v in expr.entries.items()) + "}"
+        )
     if isinstance(expr, nodes.ListLiteral):
         return "[" + ", ".join(map(emit, expr.items)) + "]"
     if isinstance(expr, nodes.UnaryExpr):
@@ -123,12 +153,19 @@ def emit_std(expr, owner):
             key = f"_tl_builtin.slice({key}, {end})"
         return f"_index({emit(expr.target)}, {key})"
     if isinstance(expr, nodes.MethodExpr):
-        if isinstance(expr.target, nodes.Identifier) and expr.target.name in core._SPACES:
+        if (
+            isinstance(expr.target, nodes.Identifier)
+            and expr.target.name in core._SPACES
+        ):
             args = [repr(expr.target.name), repr(expr.name), *map(emit, expr.args)]
             return "_standard(" + ", ".join(args) + ")"
         args = [emit(expr.target), repr(expr.name), *map(emit, expr.args)]
         return "_method(" + ", ".join(args) + ")"
     if isinstance(expr, nodes.MemberAccessExpr):
+        if isinstance(
+            expr.target, nodes.Identifier
+        ) and expr.member in core._CONSTANTS.get(expr.target.name, ()):
+            return f"_constant({expr.target.name!r}, {expr.member!r})"
         if expr.is_time_now:
             return "_tl_builtin.int(_tl_clock())"
         target = emit(expr.target)
@@ -145,7 +182,10 @@ def emit_std(expr, owner):
             return f"_binary('%', {left}, {right})"
         if expr.op == "contains":
             return f"({right} in {left})"
-        if expr.op in ("+", "*") and not (isinstance(expr.left, nodes.NumberLiteral) and isinstance(expr.right, nodes.NumberLiteral)):
+        if expr.op in ("+", "*") and not (
+            isinstance(expr.left, nodes.NumberLiteral)
+            and isinstance(expr.right, nodes.NumberLiteral)
+        ):
             return f"_binary({expr.op!r}, {left}, {right})"
         return f"({left} {expr.op} {right})"
     return None
@@ -153,4 +193,6 @@ def emit_std(expr, owner):
 
 def emit_send_text(expr, emit):
     value = emit(expr)
-    return value if isinstance(expr, nodes.StringLiteral) else f"_tl_builtin.str({value})"
+    return (
+        value if isinstance(expr, nodes.StringLiteral) else f"_tl_builtin.str({value})"
+    )

@@ -730,7 +730,7 @@ class Parser:
             action_name = tok.value
             return ExprStmt(expr=Identifier(name=action_name, span=tok.span), span=tok.span)
 
-        if tok.type in (TokenType.IDENTIFIER, TokenType.RESULT):
+        if tok.type in (TokenType.IDENTIFIER, TokenType.RESULT, TokenType.URL):
             # Проверяем на обычное или составное присваивание (user.coins += 10, result = ...)
             expr = self._parse_expression()
             op = self._current()
