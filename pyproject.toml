@@ -4,14 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telelang"
-version = "0.1.0"
+version = "0.2.0"
 description = "Язык программирования для создания Telegram-ботов и юзерботов"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "aiogram>=3.0.0",
+    "aiosqlite>=0.19.0",
+    "telethon>=1.30.0",
     "python-dotenv>=1.0.0",
 ]
 
 [project.scripts]
 tele = "telelang.cli.main:main"
+
+[tool.setuptools.package-data]
+"telelang.ui" = ["*.html", "*.css", "*.js"]

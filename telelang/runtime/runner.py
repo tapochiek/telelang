@@ -69,7 +69,7 @@ class BotRunner:
             except TokenValidationError:
                 from telelang.errors import TeleLangConfigError
                 raise TeleLangConfigError(
-                    f"Некорректный формат токена Telegram: '{token}'.",
+                    "Некорректный формат токена Telegram.",
                     hint="Токен должен иметь вид '123456789:ABCdefGHIjklMNOpqrsTUVwxyz' (выдаётся @BotFather).",
                 )
         except (KeyboardInterrupt, SystemExit):

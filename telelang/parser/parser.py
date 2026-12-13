@@ -1,6 +1,7 @@
 """Синтаксический анализатор (Parser) TeleLang (Этап 3)."""
 
 from __future__ import annotations
+from urllib.parse import urlsplit
 from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
@@ -35,6 +36,11 @@ from telelang.parser.ast_nodes import (
     RolesDecl,
     SaveStmt,
     SendMediaStmt,
+    DeleteMessageStmt,
+    BanUserStmt,
+    MuteUserStmt,
+    KickUserStmt,
+    PinMessageStmt,
     SendStmt,
     SetStateStmt,
     StateDecl,
@@ -89,6 +95,7 @@ class Parser:
         self.source = source_code
         self.file_path = file_path
         self.pos = 0
+        self.in_message_handler = False
 
     def _current(self) -> Token:
         if self.pos < len(self.tokens):
@@ -144,6 +151,8 @@ class Parser:
 
     def _parse_declaration(self) -> Declaration:
         tok = self._current()
+
+        self.in_message_handler = tok.type in (TokenType.COMMAND, TokenType.ON)
 
         if tok.type == TokenType.IMPORT:
             return self._parse_import_decl()
@@ -312,18 +321,21 @@ class Parser:
 
     def _parse_on_decl(self) -> OnMessageDecl:
         on_tok = self._expect(TokenType.ON, "Ожидалось ключевое слово 'on'.")
-        self._expect(
-            TokenType.MESSAGE,
-            "После 'on' ожидается тип события, например: on message { ... }.",
-            hint="Пример: on message { ... }",
-        )
+        event = self._current()
+        webapp_data = event.type == TokenType.IDENTIFIER and event.value == "webapp_data"
+        if webapp_data:
+            self.pos += 1
+        else:
+            self._expect(TokenType.MESSAGE, "После on ожидается message или webapp_data.")
         body = self._parse_block()
         span = SourceSpan(on_tok.span.line, on_tok.span.column, 10, self.file_path)
-        return OnMessageDecl(body=body, span=span)
+        return OnMessageDecl(body=body, webapp_data=webapp_data, span=span)
 
     def _parse_function_decl(self) -> FunctionDecl:
         fn_tok = self._expect(TokenType.FUNCTION, "Ожидалось ключевое слово 'function'.")
         name_tok = self._expect(TokenType.IDENTIFIER, "Ожидалось имя функции.", hint="Пример: function greet(name) { ... }")
+        if name_tok.value == "random":
+            raise TeleLangSyntaxError("Имя random занято стандартной функцией.", name_tok.span, self.source)
         self._expect(TokenType.LPAREN, "Ожидалась открывающая скобка '(' после имени функции.")
 
         params: list[str] = []
@@ -583,8 +595,43 @@ class Parser:
         span = SourceSpan(open_brace.span.line, open_brace.span.column, 1, self.file_path)
         return Block(statements=statements, span=span)
 
+    def _parse_mute_duration(self, mute: Token) -> MuteUserStmt:
+        keyword = self._expect(TokenType.IDENTIFIER, "Ожидалось for после mute user.")
+        if keyword.value != "for":
+            raise TeleLangSyntaxError("Ожидалось for после mute user.", keyword.span, self.source)
+        amount = self._expect(TokenType.NUMBER, "Укажите длительность мута в минутах.")
+        unit = self._expect(TokenType.IDENTIFIER, "Ожидалось minutes после числа.")
+        if unit.value not in ("minute", "minutes"):
+            raise TeleLangSyntaxError("Длительность мута задаётся в минутах.", unit.span, self.source)
+        if not isinstance(amount.value, int) or not 1 <= amount.value <= 365 * 24 * 60:
+            raise TeleLangSyntaxError("Укажите целое число минут от 1 до 525600.", amount.span, self.source)
+        return MuteUserStmt(minutes=amount.value, span=mute.span)
+
     def _parse_statement(self) -> Stmt:
         tok = self._current()
+
+        target = self._peek()
+        if (tok.type == TokenType.IDENTIFIER and tok.value in ("ban", "mute", "kick")
+                and target.type == TokenType.IDENTIFIER and target.value == "user"):
+            if not self.in_message_handler:
+                raise TeleLangSyntaxError(f"{tok.value} user доступно внутри command и on message.", tok.span, self.source)
+            self.pos += 2
+            if tok.value == "ban":
+                return BanUserStmt(span=tok.span)
+            if tok.value == "kick":
+                return KickUserStmt(span=tok.span)
+            return self._parse_mute_duration(tok)
+
+        pin_reply = tok.value == "pin" and target.type == TokenType.IDENTIFIER and target.value == "reply"
+        if tok.type == TokenType.IDENTIFIER and tok.value in ("delete", "pin") and (target.type == TokenType.MESSAGE or pin_reply):
+            if not self.in_message_handler:
+                raise TeleLangSyntaxError(
+                    f"{tok.value} {target.value} доступно внутри command и on message.", tok.span, self.source
+                )
+            self.pos += 2
+            if tok.value == "pin":
+                return PinMessageStmt(reply=pin_reply, span=tok.span)
+            return DeleteMessageStmt(span=tok.span)
 
         if tok.type == TokenType.SEND:
             return self._parse_send_stmt()
@@ -872,7 +919,22 @@ class Parser:
                 icon_emoji = opts.get("icon_emoji")
 
             btn_span = SourceSpan(label_tok.span.line, label_tok.span.column, len(label_tok.value), self.file_path)
-            buttons.append(ButtonDef(label=label_tok.value, target=target, style=style, icon_emoji=icon_emoji, span=btn_span))
+            button = ButtonDef(label=label_tok.value, target=target, style=style, icon_emoji=icon_emoji, span=btn_span)
+            if button.is_webapp:
+                args = target.args
+                if len(args) != 1 or not isinstance(args[0], StringLiteral):
+                    raise TeleLangSyntaxError("webapp ожидает один HTTPS-адрес в кавычках.", btn_span, self.source)
+                url = args[0].value
+                try:
+                    parsed = urlsplit(url)
+                    valid = parsed.scheme == "https" and parsed.hostname and not any(c.isspace() for c in url)
+                except ValueError:
+                    valid = False
+                if not valid:
+                    raise TeleLangSyntaxError("Укажите HTTPS-адрес Mini App.", btn_span, self.source)
+            if buttons and buttons[0].is_webapp != button.is_webapp:
+                raise TeleLangSyntaxError("Кнопки Mini App требуют отдельной клавиатуры.", btn_span, self.source)
+            buttons.append(button)
 
         self._expect(TokenType.RBRACE, "Ожидался символ '}' для закрытия блока buttons.")
         span = SourceSpan(btn_tok.span.line, btn_tok.span.column, 7, self.file_path)
@@ -970,6 +1032,10 @@ class Parser:
                     while self._match(TokenType.COMMA):
                         args.append(self._parse_expression())
                 self._expect(TokenType.RPAREN, "Ожидалась закрывающая скобка ')' после аргументов.")
+                if isinstance(expr, MemberAccessExpr) and (expr.is_time_now or expr.member in ("length", "lower", "upper")):
+                    raise TeleLangSyntaxError(f"Свойство .{expr.member} используется без скобок.", expr.span, self.source)
+                if isinstance(expr, Identifier) and expr.name == "random" and len(args) != 2:
+                    raise TeleLangSyntaxError("random ожидает две целые границы.", expr.span, self.source)
                 func_name = expr.name if isinstance(expr, Identifier) else str(expr)
                 span = SourceSpan(expr.span.line, expr.span.column, 1, self.file_path)
                 expr = FunctionCallExpr(func_name=func_name, args=args, span=span)

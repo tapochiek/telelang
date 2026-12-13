@@ -58,6 +58,10 @@ class MemberAccessExpr(Expr):
     target: Expr
     member: str
 
+    @property
+    def is_time_now(self) -> bool:
+        return isinstance(self.target, Identifier) and self.target.name == "time" and self.member == "now"
+
 
 @dataclass(frozen=True)
 class BinaryExpr(Expr):
@@ -95,6 +99,33 @@ class Stmt(ASTNode):
 class Block(Stmt):
     """Блок инструкций, заключённый в фигурные скобки { ... }."""
     statements: list[Stmt] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DeleteMessageStmt(Stmt):
+    """Удалить сообщение текущего обработчика."""
+
+
+@dataclass(frozen=True)
+class BanUserStmt(Stmt):
+    """Заблокировать автора текущего сообщения в группе."""
+
+
+@dataclass(frozen=True)
+class MuteUserStmt(Stmt):
+    """Временно запретить автору сообщения писать в супергруппе."""
+    minutes: int
+
+
+@dataclass(frozen=True)
+class KickUserStmt(Stmt):
+    """Удалить автора сообщения из супергруппы с возможностью вернуться."""
+
+
+@dataclass(frozen=True)
+class PinMessageStmt(Stmt):
+    """Закрепить текущее сообщение или сообщение, на которое ответили."""
+    reply: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,6 +198,10 @@ class ButtonDef(ASTNode):
     target: Expr
     style: Optional[str] = None
     icon_emoji: Optional[str] = None
+
+    @property
+    def is_webapp(self) -> bool:
+        return isinstance(self.target, FunctionCallExpr) and self.target.func_name == "webapp"
 
 
 @dataclass(frozen=True)
@@ -258,8 +293,9 @@ class StateDecl(Declaration):
 
 @dataclass(frozen=True)
 class OnMessageDecl(Declaration):
-    """Обработчик входящих сообщений: on message { ... }."""
+    """Обработчик обычного сообщения или ответа Mini App."""
     body: Block
+    webapp_data: bool = False
 
 
 @dataclass(frozen=True)

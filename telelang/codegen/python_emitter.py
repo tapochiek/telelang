@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Optional
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std
 from telelang.parser.ast_nodes import (
     ApiDecl,
     AskStmt,
@@ -33,6 +34,11 @@ from telelang.parser.ast_nodes import (
     RolesDecl,
     SaveStmt,
     SendMediaStmt,
+    DeleteMessageStmt,
+    BanUserStmt,
+    MuteUserStmt,
+    KickUserStmt,
+    PinMessageStmt,
     SendStmt,
     SetStateStmt,
     StateDecl,
@@ -64,8 +70,11 @@ from telelang.parser.ast_nodes import (
 class PythonEmitter:
     """Транслирует AST-дерево TeleLang в исполняемый Python-код на aiogram 3."""
 
-    def __init__(self, program: Program):
+    def __init__(self, program: Program, *, project_has_webapp_data: bool = False):
         self.program = program
+        self.has_webapp_data = project_has_webapp_data or any(
+            isinstance(decl, OnMessageDecl) and decl.webapp_data for decl in program.declarations
+        )
         self.bot_name: str = "TeleBot"
         self.mode: str = "polling"
         self.webhook_url: str = ""
@@ -128,6 +137,7 @@ class PythonEmitter:
         lines: list[str] = [
             "# -*- coding: utf-8 -*-",
             "# Сгенерировано компилятором TeleLang. Не редактируйте вручную.",
+            *STD_IMPORTS,
             "import asyncio",
             "import logging",
             "import os",
@@ -287,7 +297,7 @@ class PythonEmitter:
 
     def _emit_database_layer(self) -> list[str]:
         lines = [
-            "DB_PATH = Path('database/bot.db')",
+            "DB_PATH = Path(__file__).resolve().parent / 'database' / 'bot.db'",
             "async def _init_database():",
             "    DB_PATH.parent.mkdir(parents=True, exist_ok=True)",
             "    async with aiosqlite.connect(DB_PATH) as db:",
@@ -300,7 +310,8 @@ class PythonEmitter:
                     sql_type = "REAL DEFAULT 0" if f_type == "number" else "TEXT DEFAULT ''"
                     col_defs.append(f"{f_name} {sql_type}")
                 cols_str = ", ".join(col_defs)
-                lines.append(f"        await db.execute('CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})')")
+                sql = f"CREATE TABLE IF NOT EXISTS {db_decl.table_name} ({cols_str})"
+                lines.append(f"        await db.execute({sql!r})")
         else:
             lines.append("        await db.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, coins REAL DEFAULT 0, name TEXT DEFAULT \\'\\')')")
 
@@ -357,6 +368,7 @@ class PythonEmitter:
             "        _msg_target = event if isinstance(event, types.Message) else getattr(event, 'message', None)",
             "        user = _CtxUser(event.from_user)",
             "        chat = _CtxChat(_msg_target.chat if _msg_target else None)",
+            "        message = _CtxMsg(_msg_target)",
             "        _start_time = time.perf_counter()",
         ]
         if before_hooks:
@@ -384,6 +396,7 @@ class PythonEmitter:
             "async def _handle_global_error(event: types.ErrorEvent):",
             "    error = event.exception",
             "    _msg_target = event.update.message if event.update else None",
+            "    message = _CtxMsg(_msg_target)",
             "    user = _CtxUser(_msg_target.from_user if _msg_target else None)",
         ]
         body = self._emit_block(hook.body, indent=4)
@@ -392,7 +405,7 @@ class PythonEmitter:
         return lines
 
     def _emit_user_function(self, fn: FunctionDecl) -> list[str]:
-        param_list = ["_msg_target=None", "_user=None"] + fn.params
+        param_list = list(fn.params) + ["_msg_target=None", "_user=None"]
         params_str = ", ".join(param_list)
 
         lines = [
@@ -449,8 +462,9 @@ class PythonEmitter:
 
     def _emit_state_handler(self, st: StateDecl) -> list[str]:
         func_name = f"_handle_state_{st.name}"
+        exclude_webapp = ", ~F.web_app_data" if self.has_webapp_data else ""
         lines = [
-            f"@router.message(_TeleStates.{st.name})",
+            f"@router.message(_TeleStates.{st.name}{exclude_webapp})",
             f"async def {func_name}(message: types.Message, state: FSMContext):",
             "    _msg_target = message",
             "    user = _CtxUser(message.from_user)",
@@ -468,9 +482,12 @@ class PythonEmitter:
 
     def _emit_on_message(self, on_msg: OnMessageDecl, index: int) -> list[str]:
         func_name = f"_handle_on_message_{index}"
+        message_filter = "~F.web_app_data" if self.has_webapp_data else ""
+        if on_msg.webapp_data:
+            message_filter = "F.web_app_data"
 
         lines = [
-            "@router.message()",
+            f"@router.message({message_filter})",
             f"async def {func_name}(message: types.Message, state: FSMContext = None):",
             "    _msg_target = message",
             "    user = _CtxUser(message.from_user)",
@@ -478,6 +495,8 @@ class PythonEmitter:
             "    chat = _CtxChat(message.chat)",
         ]
 
+        if on_msg.webapp_data:
+            lines.append("    webapp_data = message.web_app_data.data")
         body_lines = self._emit_block(on_msg.body, indent=4)
         if not body_lines:
             body_lines = ["    pass"]
@@ -512,7 +531,7 @@ class PythonEmitter:
         ]
 
         args_str = ", ".join([self._emit_expression(a) for a in call_expr.args])
-        call_args = "_msg_target, _user=user" + (f", {args_str}" if args_str else "")
+        call_args = (f"{args_str}, " if args_str else "") + "_msg_target=_msg_target, _user=user"
         call_line = f"    await {call_expr.func_name}({call_args})"
         lines.append(call_line)
         return lines
@@ -531,15 +550,46 @@ class PythonEmitter:
             if isinstance(stmt, ButtonsBlock):
                 continue
 
-            if isinstance(stmt, SendStmt):
+            if isinstance(stmt, DeleteMessageStmt):
+                lines.append(f"{pad}await _msg_target.delete()")
+            elif isinstance(stmt, BanUserStmt):
+                lines.extend([
+                    f"{pad}if _msg_target.chat.type in ('group', 'supergroup') and _msg_target.from_user and not _msg_target.sender_chat:",
+                    f"{pad}    await _msg_target.bot.ban_chat_member(chat_id=_msg_target.chat.id, user_id=_msg_target.from_user.id)",
+                ])
+            elif isinstance(stmt, MuteUserStmt):
+                lines.extend([
+                    f"{pad}if _msg_target.chat.type == 'supergroup' and _msg_target.from_user and not _msg_target.sender_chat:",
+                    f"{pad}    from aiogram.types import ChatPermissions as _MutePermissions",
+                    f"{pad}    from datetime import timedelta as _mute_duration",
+                    f"{pad}    await _msg_target.bot.restrict_chat_member(",
+                    f"{pad}        chat_id=_msg_target.chat.id, user_id=_msg_target.from_user.id,",
+                    f"{pad}        permissions=_MutePermissions(can_send_messages=False),",
+                    f"{pad}        until_date=_mute_duration(minutes={stmt.minutes}),",
+                    f"{pad}    )",
+                ])
+            elif isinstance(stmt, KickUserStmt):
+                lines.extend([
+                    f"{pad}if _msg_target.chat.type == 'supergroup' and _msg_target.from_user and not _msg_target.sender_chat:",
+                    f"{pad}    await _msg_target.bot.unban_chat_member(chat_id=_msg_target.chat.id, user_id=_msg_target.from_user.id, only_if_banned=False)",
+                ])
+            elif isinstance(stmt, PinMessageStmt):
+                if stmt.reply:
+                    lines.extend([
+                        f"{pad}if _msg_target.reply_to_message is not None:",
+                        f"{pad}    await _msg_target.reply_to_message.pin(disable_notification=True)",
+                    ])
+                else:
+                    lines.append(f"{pad}await _msg_target.pin(disable_notification=True)")
+            elif isinstance(stmt, SendStmt):
                 if buttons_block:
                     kb_lines = self._emit_keyboard_builder(buttons_block, indent=indent)
                     lines.extend(kb_lines)
-                    msg_code = self._emit_expression(stmt.message)
+                    msg_code = emit_send_text(stmt.message, self._emit_expression)
                     lines.append(f"{pad}await _msg_target.answer({msg_code}, reply_markup=_keyboard)")
                     buttons_block = None
                 else:
-                    msg_code = self._emit_expression(stmt.message)
+                    msg_code = emit_send_text(stmt.message, self._emit_expression)
                     lines.append(f"{pad}await _msg_target.answer({msg_code})")
 
             elif isinstance(stmt, SendMediaStmt):
@@ -739,7 +789,10 @@ class PythonEmitter:
             if btn.icon_emoji and not label_text.startswith(btn.icon_emoji):
                 label_text = f"{btn.icon_emoji} {label_text}"
 
-            if isinstance(btn.target, FunctionCallExpr) and btn.target.func_name == "url":
+            if btn.is_webapp:
+                url = btn.target.args[0].value
+                lines.append(f"{pad}_kb_builder.append([types.KeyboardButton(text={label_text!r}, web_app=types.WebAppInfo(url={url!r}))])")
+            elif isinstance(btn.target, FunctionCallExpr) and btn.target.func_name == "url":
                 url_val = self._emit_expression(btn.target.args[0]) if btn.target.args else "''"
                 lines.append(
                     f"{pad}_kb_builder.append([InlineKeyboardButton(text={label_text!r}, url={url_val})])"
@@ -756,10 +809,17 @@ class PythonEmitter:
                     f"{pad}_kb_builder.append([InlineKeyboardButton(text={label_text!r}, callback_data='cb_noop')])"
                 )
 
-        lines.append(f"{pad}_keyboard = InlineKeyboardMarkup(inline_keyboard=_kb_builder)")
+        if buttons_block.buttons and buttons_block.buttons[0].is_webapp:
+            lines.append(f"{pad}_keyboard = types.ReplyKeyboardMarkup(keyboard=_kb_builder, resize_keyboard=True)")
+        else:
+            lines.append(f"{pad}_keyboard = InlineKeyboardMarkup(inline_keyboard=_kb_builder)")
         return lines
 
     def _emit_expression(self, expr: Expr) -> str:
+        std_code = emit_std(expr, self._emit_expression)
+        if std_code is not None:
+            return std_code
+
         if isinstance(expr, StringLiteral):
             val = expr.value
             if "{" in val and "}" in val:
@@ -796,7 +856,9 @@ class PythonEmitter:
 
         if isinstance(expr, FunctionCallExpr):
             args_codes = [self._emit_expression(a) for a in expr.args]
-            all_args = ["_msg_target", "_user=user"] + args_codes
+            if expr.func_name == "t" and self.locales:
+                return f"t({', '.join(args_codes)})"
+            all_args = args_codes + ["_msg_target=_msg_target", "_user=user"]
             return f"await {expr.func_name}({', '.join(all_args)})"
 
         return "None"

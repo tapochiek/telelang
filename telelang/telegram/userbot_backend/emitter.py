@@ -3,6 +3,7 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
+from telelang.codegen.stdlib import STD_IMPORTS, emit_send_text, emit_std
 from telelang.parser.ast_nodes import (
     BinaryExpr,
     Block,
@@ -18,6 +19,11 @@ from telelang.parser.ast_nodes import (
     NumberLiteral,
     OnMessageDecl,
     Program,
+    DeleteMessageStmt,
+    BanUserStmt,
+    MuteUserStmt,
+    KickUserStmt,
+    PinMessageStmt,
     SendStmt,
     Stmt,
     StringLiteral,
@@ -61,6 +67,7 @@ class TelethonEmitter:
         lines: list[str] = [
             "# -*- coding: utf-8 -*-",
             "# Сгенерировано компилятором TeleLang (Userbot / Telethon). Не редактируйте вручную.",
+            *STD_IMPORTS,
             "import asyncio",
             "import logging",
             "import os",
@@ -168,8 +175,38 @@ class TelethonEmitter:
         pad = " " * indent
 
         for stmt in block.statements:
-            if isinstance(stmt, SendStmt):
-                msg_code = self._emit_expression(stmt.message)
+            if isinstance(stmt, DeleteMessageStmt):
+                lines.append(f"{pad}await _event.message.delete()")
+            elif isinstance(stmt, BanUserStmt):
+                lines.extend([
+                    f"{pad}if _event.is_group and not _event.out and (_event.sender_id or 0) > 0:",
+                    f"{pad}    await _event.client.edit_permissions(_event.chat_id, _event.sender_id, view_messages=False)",
+                ])
+            elif isinstance(stmt, MuteUserStmt):
+                lines.extend([
+                    f"{pad}if _event.is_group and _event.is_channel and not _event.out and (_event.sender_id or 0) > 0:",
+                    f"{pad}    from datetime import timedelta as _mute_duration",
+                    f"{pad}    await _event.client.edit_permissions(",
+                    f"{pad}        _event.chat_id, _event.sender_id, until_date=_mute_duration(minutes={stmt.minutes}),",
+                    f"{pad}        send_messages=False,",
+                    f"{pad}    )",
+                ])
+            elif isinstance(stmt, KickUserStmt):
+                lines.extend([
+                    f"{pad}if _event.is_group and _event.is_channel and not _event.out and (_event.sender_id or 0) > 0:",
+                    f"{pad}    await _event.client.kick_participant(_event.chat_id, _event.sender_id)",
+                ])
+            elif isinstance(stmt, PinMessageStmt):
+                if stmt.reply:
+                    lines.extend([
+                        f"{pad}_reply = await _event.message.get_reply_message()",
+                        f"{pad}if _reply is not None and _reply.chat_id == _event.chat_id:",
+                        f"{pad}    await _reply.pin(notify=False)",
+                    ])
+                else:
+                    lines.append(f"{pad}await _event.message.pin(notify=False)")
+            elif isinstance(stmt, SendStmt):
+                msg_code = emit_send_text(stmt.message, self._emit_expression)
                 lines.append(f"{pad}await _event.respond({msg_code})")
             elif isinstance(stmt, VariableAssignStmt):
                 val_code = self._emit_expression(stmt.value)
@@ -190,6 +227,10 @@ class TelethonEmitter:
         return lines
 
     def _emit_expression(self, expr: Expr) -> str:
+        std_code = emit_std(expr, self._emit_expression)
+        if std_code is not None:
+            return std_code
+
         if isinstance(expr, StringLiteral):
             val = expr.value
             if "{" in val and "}" in val:
