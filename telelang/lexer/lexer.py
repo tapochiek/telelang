@@ -96,6 +96,11 @@ class Lexer:
                     tokens.append(Token(TokenType.MINUS, "-", SourceSpan(start_line, start_col, 1, self.file_path)))
                 continue
 
+            if char == "%":
+                self._advance()
+                tokens.append(Token(TokenType.PERCENT, "%", SourceSpan(start_line, start_col, 1, self.file_path)))
+                continue
+
             if char == "=":
                 self._advance()
                 if self._current_char() == "=":

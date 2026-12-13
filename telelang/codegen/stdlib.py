@@ -108,6 +108,8 @@ def emit_std(expr, owner):
         return f"_index({target}, {expr.member!r})"
     if isinstance(expr, nodes.BinaryExpr):
         left, right = emit(expr.left), emit(expr.right)
+        if expr.op == "%":
+            return f"_binary('%', {left}, {right})"
         if expr.op == "contains":
             return f"({right} in {left})"
         if expr.op in ("+", "*") and not (isinstance(expr.left, nodes.NumberLiteral) and isinstance(expr.right, nodes.NumberLiteral)):

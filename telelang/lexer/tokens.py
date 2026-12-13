@@ -103,6 +103,7 @@ class TokenType(Enum):
     PLUS = auto()         # +
     MINUS = auto()        # -
     STAR = auto()         # *
+    PERCENT = auto()
     SLASH = auto()        # /
 
     # Служебные

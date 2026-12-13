@@ -981,10 +981,24 @@ class Parser:
     # ==========================================
 
     def _parse_expression(self) -> Expr:
-        # Проверка на вызов API: call weather with { q: "Moscow" }
-        if self._current().type == TokenType.CALL:
-            return self._parse_call_api_expr()
+        expr = self._parse_and()
+        while self._match(TokenType.OR):
+            expr = BinaryExpr(expr.span, expr, "or", self._parse_and())
+        return expr
 
+    def _parse_and(self):
+        expr = self._parse_not()
+        while self._match(TokenType.AND):
+            expr = BinaryExpr(expr.span, expr, "and", self._parse_not())
+        return expr
+
+    def _parse_not(self):
+        tok = self._current()
+        if tok.type == TokenType.IDENTIFIER and tok.value == "not" and self._peek().type not in (
+            TokenType.RBRACE, TokenType.RPAREN, TokenType.COMMA, TokenType.LBRACE, TokenType.EQUALS
+        ):
+            self.pos += 1
+            return UnaryExpr(tok.span, "not", self._parse_not())
         return self._parse_comparison()
 
     def _parse_call_api_expr(self) -> CallApiExpr:
@@ -1016,9 +1030,14 @@ class Parser:
             TokenType.LTE,
             TokenType.GTE,
             TokenType.CONTAINS,
-        ):
+        ) or (self._current().type == TokenType.IDENTIFIER and (
+            self._current().value == "in" or self._current().value == "not" and self._peek().value == "in"
+        )):
             op_tok = self._current()
             self.pos += 1
+            if op_tok.value == "not":
+                self.pos += 1
+                op_tok = Token(TokenType.IDENTIFIER, "not in", op_tok.span)
             right = self._parse_additive()
             span = SourceSpan(left.span.line, left.span.column, max(1, right.span.column - left.span.column), self.file_path)
             left = BinaryExpr(left=left, op=op_tok.value, right=right, span=span)
@@ -1040,7 +1059,7 @@ class Parser:
     def _parse_multiplicative(self) -> Expr:
         left = self._parse_postfix()
 
-        while self._current().type in (TokenType.STAR, TokenType.SLASH):
+        while self._current().type in (TokenType.STAR, TokenType.SLASH, TokenType.PERCENT):
             op_tok = self._current()
             self.pos += 1
             right = self._parse_postfix()
@@ -1100,6 +1119,8 @@ class Parser:
         return expr
 
     def _parse_primary(self) -> Expr:
+        if self._current().type == TokenType.CALL:
+            return self._parse_call_api_expr()
         tok = self._current()
 
         if tok.type == TokenType.STRING:

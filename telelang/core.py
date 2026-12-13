@@ -67,6 +67,10 @@ def _binary(op, a, b):
             size *= b
         if size > (_MAX_TEXT if isinstance(a, str) else _MAX_ITEMS):
             raise ValueError("Слишком длинная последовательность")
+    if op == "%":
+        if type(a) not in (float, int) or type(b) not in (float, int):
+            raise TypeError("Остаток определён для чисел")
+        return a % b
     if op == "+":
         return a + b
     if op == "-":
