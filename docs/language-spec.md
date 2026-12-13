@@ -41,3 +41,18 @@ command "/sum" {
     send n
 }
 ```
+
+## Break и continue
+
+break завершает ближайший цикл, continue начинает его следующую итерацию. Вне тела цикла оба перехода запрещены, в том числе в функции, вызванной из цикла.
+
+```telelang
+bot "Фильтр"
+on message {
+    for c in message.text {
+        if c == " " { continue }
+        if c == "." { break }
+        send c
+    }
+}
+```

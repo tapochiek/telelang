@@ -7,6 +7,7 @@ from telelang import core
 from typing import Any, Optional
 from telelang.errors import TeleLangSemanticError
 from telelang.parser.ast_nodes import (
+    LoopControl,
     LoopStmt,
     walk, FunctionCallExpr, MethodExpr, Identifier, VariableAssignStmt, IndexExpr,
     ApiDecl,
@@ -57,6 +58,7 @@ class SemanticAnalyzer:
     """Проверяет семантическую корректность AST-дерева TeleLang."""
 
     def __init__(self, source_code: str = "", file_path: Optional[str] = None):
+        self.loop_depth = 0
         self.source = source_code
         self.file_path = file_path
         self.bot_decl: Optional[BotDecl] = None
@@ -334,7 +336,13 @@ class SemanticAnalyzer:
         elif isinstance(stmt, LoopStmt):
             if len(set(stmt.names)) != len(stmt.names):
                 raise TeleLangSemanticError("Имена в for должны отличаться.", stmt.span, self.source)
-            self._check_block(stmt.body)
+            self.loop_depth += 1
+            try:
+                self._check_block(stmt.body)
+            finally:
+                self.loop_depth -= 1
+        elif isinstance(stmt, LoopControl) and not self.loop_depth:
+            raise TeleLangSemanticError(f"{stmt.action} вне цикла.", stmt.span, self.source)
         elif isinstance(stmt, IfStmt):
             self._check_block(stmt.then_branch)
             if stmt.else_branch:
