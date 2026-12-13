@@ -144,6 +144,8 @@ def _digest(folder: Path) -> str:
 
 def _read_lock(root: Path) -> dict:
     path = root / LOCK
+    if path.is_symlink():
+        raise TeleLangError("Недопустимая ссылка вместо tele.lock.")
     if not path.exists():
         return {}
     doc = _json(path.read_bytes(), LOCK)

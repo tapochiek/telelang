@@ -81,6 +81,11 @@ def create_arg_parser() -> argparse.ArgumentParser:
     docker_parser = subparsers.add_parser("docker", help="Сгенерировать Dockerfile и docker-compose.yml для деплоя")
     docker_parser.add_argument("target", nargs="?", default=".", help="Путь к проекту или файлу (по умолчанию: .)")
 
+    ui = subparsers.add_parser("ui", help="Открыть локальную панель разработки")
+    ui.add_argument("target", nargs="?", default=".", help="Каталог проекта или файл .tl")
+    ui.add_argument("--port", type=int, default=8765, help="Порт (0 — свободный порт)")
+    ui.add_argument("--no-browser", action="store_true", help="Не открывать браузер")
+
     install = subparsers.add_parser("install", help="Установить пакет GitHub или зависимости tele.json")
     install.add_argument("package", nargs="?", metavar="owner/repository[@version]")
     uninstall = subparsers.add_parser("uninstall", help="Удалить зависимость")
@@ -182,6 +187,15 @@ def main(args: Optional[list[str]] = None) -> int:
     if not parsed_args.command:
         parser.print_help()
         return 0
+
+    if parsed_args.command == "ui":
+        from telelang.ui.server import serve
+        try:
+            serve(parsed_args.target, parsed_args.port, not parsed_args.no_browser)
+            return 0
+        except (TeleLangError, OSError, ValueError) as exc:
+            print(f"[tele ui] {exc}", file=sys.stderr)
+            return 1
 
     if parsed_args.command in ("install", "uninstall", "update", "list"):
         from telelang.packages import manage
