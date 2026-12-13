@@ -27,3 +27,17 @@ on message {
     send "{p.name}: {p.stats.score}"
 }
 ```
+
+## Циклы for и while
+
+for обходит списки, строки, ключи словаря или range(stop), range(start, stop[, step]). Граница stop исключена, шаг целый ненулевой. items() даёт пары. Имя итератора временно скрывает одноимённую переменную. while проверяет условие перед итерацией. В каждой итерации Python отдаёт управление asyncio. В tele test и tele ui переменная окружения TELE_TEST_LIMIT задаёт общий бюджет события (50 000 инструкций и шагов цикла).
+
+```telelang
+bot "Циклы"
+command "/sum" {
+    let n = 0
+    for i in range(10, 0, -1) { n += i }
+    while n > 50 { n -= 1 }
+    send n
+}
+```

@@ -76,3 +76,17 @@ def _binary(op, a, b):
             raise ValueError("Слишком большое число")
         return a * b
     raise TypeError("Неизвестная операция")
+
+
+def _iterable(value):
+    if not isinstance(value, (str, list, dict, range)):
+        raise TypeError("Ожидается список, строка, словарь или range")
+    return value
+
+
+def _range(*args):
+    if not 1 <= len(args) <= 3 or any(type(n) is not int for n in args):
+        raise TypeError("range принимает от одного до трёх целых чисел")
+    if len(args) == 3 and not args[2]:
+        raise ValueError("Шаг range не может быть нулём")
+    return range(*args)

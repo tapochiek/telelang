@@ -100,3 +100,34 @@ class CoreTests(unittest.TestCase):
         for expr, error in [('{}.missing', KeyError), ('{}[0]', TypeError), ('{}.update(1)', TypeError)]:
             with self.assertRaises(error):
                 run(TeleCompiler.compile_source('bot "A" on message { send ' + expr + ' }')[1], "")
+
+    def test_for(self):
+        self.compare("""
+        let i = 8 let a = []
+        for i in range(4,0,-2) { for j in range(1,3) { a.append(i+j) } }
+        for k,v in {a:1,b:2}.items() { send "{k}{v}" }
+        for c in "Я" { send c } send i send a
+        """, ["a1","b2","Я","8","[5, 6, 3, 4]"])
+
+    def test_while(self):
+        self.compare("let n = 0 while n < 3 { n += 1 } send n", ["3"])
+
+    def test_loop_guard(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bot.tl"
+            path.write_text('bot "A" on message { while true {} }')
+            with self.assertRaises(InterruptedError):
+                MockRunner(path, limit=20).handle_input("x")
+            async def check():
+                task = asyncio.create_task(handler(TeleCompiler.compile_file(path)[1])(
+                    SimpleNamespace(from_user=None,chat=None)))
+                await asyncio.sleep(0)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            asyncio.run(check())
+
+    def test_range_errors(self):
+        for expr, error in [("range(1,2,0)", ValueError), ("range(true)", TypeError), ("42", TypeError)]:
+            with self.assertRaises(error):
+                run(TeleCompiler.compile_source('bot "A" on message { for i in ' + expr + ' {} }')[1], "")

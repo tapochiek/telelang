@@ -6,6 +6,7 @@ from typing import Any, Optional
 from telelang.errors import SourceSpan, TeleLangSyntaxError
 from telelang.lexer.tokens import Token, TokenType
 from telelang.parser.ast_nodes import (
+    LoopStmt,
     DictLiteral,
     UnaryExpr, IndexExpr, MethodExpr, StoreStmt,
     ApiDecl,
@@ -613,6 +614,18 @@ class Parser:
         tok = self._current()
 
         target = self._peek()
+        if tok.value == "for" and target.type in (TokenType.IDENTIFIER, TokenType.RESULT):
+            self.pos += 2
+            names = [target.value]
+            if self._match(TokenType.COMMA):
+                names.append(self._expect(TokenType.IDENTIFIER, "Нужно второе имя.").value)
+            if self._current().value != "in":
+                raise TeleLangSyntaxError("Ожидалось in.", self._current().span, self.source)
+            self.pos += 1
+            return LoopStmt(tok.span, names, self._parse_expression(), self._parse_block())
+        if tok.value == "while" and target.type not in (TokenType.EQUALS, TokenType.PLUS_EQUALS, TokenType.MINUS_EQUALS, TokenType.DOT):
+            self.pos += 1
+            return LoopStmt(tok.span, [], self._parse_expression(), self._parse_block())
         if tok.value == "let" and target.type in (TokenType.IDENTIFIER, TokenType.RESULT):
             self.pos += 2
             self._expect(TokenType.EQUALS, "После имени переменной нужен знак '='.")
